@@ -1,0 +1,1739 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = path.resolve(__dirname, "..");
+const DATA_STORE_DIR = process.env.DATA_STORE_DIR
+  ? path.resolve(process.env.DATA_STORE_DIR)
+  : path.join(WEB_DIR, "data_store");
+const SERVER_DATA_DIR = process.env.SERVER_DATA_DIR
+  ? path.resolve(process.env.SERVER_DATA_DIR)
+  : path.join(WEB_DIR, "server_data");
+
+const KEYS_FILE = path.join(DATA_STORE_DIR, "auth_keys.json");
+const PRESENCE_FILE = path.join(DATA_STORE_DIR, "presence.json");
+const MEDIA_SECRET_FILE = path.join(DATA_STORE_DIR, "media_secret.key");
+const CURRICULUM_FILE = path.join(SERVER_DATA_DIR, "curriculum.json");
+const BACKUP_FILE = path.join(DATA_STORE_DIR, "curriculum.backup.json");
+const REAL_PROBLEMS_FILE = path.join(SERVER_DATA_DIR, "real_problems.json");
+const REAL_MEDIA_DIR = path.join(SERVER_DATA_DIR, "real_media");
+
+export const ROOT_ADMIN_KEY = (process.env.ROOT_ADMIN_KEY || "KELIF-ROOT-2026-CHEM9")
+  .trim()
+  .toUpperCase();
+
+const KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const MAX_BODY_BYTES = 15 * 1024 * 1024; // 15 MB
+const RATE_LIMIT_HOURLY = Math.max(1, Number(process.env.RATE_LIMIT_HOURLY || 45));
+const RATE_LIMIT_DAILY = Math.max(1, Number(process.env.RATE_LIMIT_DAILY || 140));
+const ONLINE_TTL_MS = 2 * 60 * 1000; // 2 minutes
+const MEDIA_TOKEN_TTL_SEC = 30 * 60; // 30 minutes
+const STAT_CHECK_INTERVAL_MS = 5000;
+
+const ALL_TRACK_IDS = ["zero_munic", "vsosh_re", "vsosh_ze", "perechnevye_ze"];
+const ALL_GRADES = ["8", "9", "10", "11"];
+
+const DEFAULT_FULL_ACCESS = {
+  presetId: "zero_vseros",
+  allowedTracks: [...ALL_TRACK_IDS],
+  allowedGrades: [...ALL_GRADES],
+  bankQuick: true,
+  bankReal: true,
+  bankRealAll: true,
+  trapsAccess: true,
+  expiresAt: null,
+};
+
+const PRESET_PREFIX = {
+  zero_munic: "KELIF-0M",
+  munic_re: "KELIF-MR",
+  re_ze: "KELIF-RZ",
+  munic_ze: "KELIF-MZ",
+  zero_vseros: "KELIF-ALL",
+};
+
+const ZW_CHARS = ["\u200B", "\u200C", "\u200D", "\uFEFF"];
+const ZW_START = "\u2060\u2061";
+const ZW_END = "\u2062\u2060";
+const ZW_REGEX = /\u2060\u2061([\u200B\u200C\u200D\uFEFF]{24})\u2062\u2060/g;
+
+const MEDIA_MIME = {
+  ".webp": "image/webp",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".svg": "image/svg+xml",
+};
+
+let cachedMediaSecret = "";
+
+function ensureDir(dirPath) {
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true });
+  }
+}
+
+function writeFileAtomic(targetPath, content) {
+  ensureDir(path.dirname(targetPath));
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
+  fs.writeFileSync(tmpPath, content, "utf8");
+  try {
+    fs.renameSync(tmpPath, targetPath);
+  } catch {
+    fs.writeFileSync(targetPath, content, "utf8");
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+  }
+}
+
+function getMediaSecret() {
+  if (cachedMediaSecret) return cachedMediaSecret;
+  const fromEnv = (process.env.MEDIA_SECRET || "").trim();
+  if (fromEnv) {
+    cachedMediaSecret = fromEnv;
+    return cachedMediaSecret;
+  }
+  ensureDir(DATA_STORE_DIR);
+  if (fs.existsSync(MEDIA_SECRET_FILE)) {
+    const raw = fs.readFileSync(MEDIA_SECRET_FILE, "utf8").trim();
+    if (raw.length >= 16) {
+      cachedMediaSecret = raw;
+      return cachedMediaSecret;
+    }
+  }
+  const fresh = crypto.randomBytes(32).toString("hex");
+  writeFileAtomic(MEDIA_SECRET_FILE, fresh);
+  cachedMediaSecret = fresh;
+  return cachedMediaSecret;
+}
+
+// ==================== ACCESS HELPERS ====================
+
+function sanitizeAccessConfig(raw, role = "user") {
+  if (role === "root_admin" || role === "admin") {
+    return {
+      ...DEFAULT_FULL_ACCESS,
+      allowedTracks: [...ALL_TRACK_IDS],
+      allowedGrades: [...ALL_GRADES],
+    };
+  }
+  if (!raw || typeof raw !== "object") {
+    return {
+      ...DEFAULT_FULL_ACCESS,
+      allowedTracks: [...ALL_TRACK_IDS],
+      allowedGrades: [...ALL_GRADES],
+    };
+  }
+  const validPresets = new Set(["zero_munic", "munic_re", "re_ze", "munic_ze", "zero_vseros", "custom"]);
+  const presetId = validPresets.has(raw.presetId) ? raw.presetId : "custom";
+  const allowedTracks = Array.isArray(raw.allowedTracks)
+    ? raw.allowedTracks.filter((t) => ALL_TRACK_IDS.includes(t))
+    : [...ALL_TRACK_IDS];
+  const allowedGrades = Array.isArray(raw.allowedGrades)
+    ? raw.allowedGrades.map(String).filter((g) => ALL_GRADES.includes(g))
+    : [...ALL_GRADES];
+  let expiresAt = null;
+  if (typeof raw.expiresAt === "string" && raw.expiresAt.trim()) {
+    const parsed = Date.parse(raw.expiresAt.trim());
+    if (Number.isFinite(parsed)) {
+      expiresAt = new Date(parsed).toISOString();
+    }
+  }
+  return {
+    presetId,
+    allowedTracks: allowedTracks.length > 0 ? allowedTracks : ["vsosh_re"],
+    allowedGrades: allowedGrades.length > 0 ? allowedGrades : [...ALL_GRADES],
+    bankQuick: Boolean(raw.bankQuick),
+    bankReal: Boolean(raw.bankReal),
+    bankRealAll: Boolean(raw.bankReal) && Boolean(raw.bankRealAll),
+    trapsAccess: raw.trapsAccess !== false,
+    expiresAt,
+  };
+}
+
+function isKeyExpired(record) {
+  if (!record || record.role === "root_admin" || record.role === "admin") return false;
+  const exp = record.access && record.access.expiresAt;
+  if (!exp) return false;
+  const ts = Date.parse(exp);
+  return Number.isFinite(ts) && Date.now() > ts;
+}
+
+function isGradeAllowedServer(gradeLevel, access) {
+  if (access.allowedGrades.length >= ALL_GRADES.length) return true;
+  if (gradeLevel === undefined || gradeLevel === null || gradeLevel === "all" || gradeLevel === 0) {
+    return true;
+  }
+  const str = String(gradeLevel);
+  if (!ALL_GRADES.includes(str)) return true;
+  return access.allowedGrades.includes(str);
+}
+
+function isQuickProblemAllowedServer(pb, access) {
+  if (!access.bankQuick) return false;
+  if (!isGradeAllowedServer(pb.gradeLevel, access)) return false;
+  const tr = pb.trackId || "vsosh_re";
+  if (access.allowedTracks.includes(tr)) return true;
+  if (
+    tr === "vsosh_re" &&
+    (access.allowedTracks.includes("vsosh_ze") || access.allowedTracks.includes("perechnevye_ze"))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isRealOlympiadAllowedServer(olympiadKey, access) {
+  if (!access.bankReal) return false;
+  if (access.bankRealAll) return true;
+  if (olympiadKey === "vsosh_re") return access.allowedTracks.includes("vsosh_re");
+  if (olympiadKey === "vsosh_ze") return access.allowedTracks.includes("vsosh_ze");
+  if (olympiadKey === "vsesib_ze" || olympiadKey === "mosh_ze") {
+    return access.allowedTracks.includes("perechnevye_ze");
+  }
+  return false;
+}
+
+function isRealProblemAllowedServer(rp, access) {
+  return isRealOlympiadAllowedServer(rp.olympiadKey, access) && isGradeAllowedServer(rp.grade, access);
+}
+
+// ==================== KEYS STORE ====================
+
+function createRootAdminRecord() {
+  return {
+    code: ROOT_ADMIN_KEY,
+    role: "root_admin",
+    label: "Первоадмин (создатель)",
+    maxUses: null,
+    usedCount: 0,
+    activations: [],
+    createdAt: new Date().toISOString(),
+    createdBy: "system",
+    revoked: false,
+  };
+}
+
+export function loadKeysStore() {
+  ensureDir(DATA_STORE_DIR);
+  let records = [];
+  if (fs.existsSync(KEYS_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(KEYS_FILE, "utf8"));
+      if (Array.isArray(parsed)) {
+        records = parsed;
+      }
+    } catch {
+      records = [];
+    }
+  }
+
+  let rootIdx = records.findIndex((r) => r && r.code === ROOT_ADMIN_KEY);
+  let dirty = false;
+  if (rootIdx === -1) {
+    records.unshift(createRootAdminRecord());
+    dirty = true;
+  } else {
+    const r = records[rootIdx];
+    if (r.role !== "root_admin" || r.revoked) {
+      records[rootIdx] = { ...r, role: "root_admin", revoked: false, maxUses: null };
+      dirty = true;
+    }
+  }
+
+  if (dirty || !fs.existsSync(KEYS_FILE)) {
+    writeFileAtomic(KEYS_FILE, JSON.stringify(records, null, 2));
+  }
+  return records;
+}
+
+function saveKeysStore(records) {
+  writeFileAtomic(KEYS_FILE, JSON.stringify(records, null, 2));
+}
+
+function randomChunk(len) {
+  const bytes = crypto.randomBytes(len);
+  let out = "";
+  for (let i = 0; i < len; i++) {
+    out += KEY_ALPHABET[bytes[i] % KEY_ALPHABET.length];
+  }
+  return out;
+}
+
+function generateUniqueCode(role, existingSet, presetId) {
+  const prefix =
+    role === "admin"
+      ? "KELIF-ADM"
+      : (presetId && PRESET_PREFIX[presetId]) || "KELIF-USR";
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const candidate = `${prefix}-${randomChunk(4)}-${randomChunk(4)}`;
+    if (!existingSet.has(candidate)) {
+      existingSet.add(candidate);
+      return candidate;
+    }
+  }
+  return `${prefix}-${randomChunk(4)}-${randomChunk(6)}`;
+}
+
+// ==================== CONTENT CACHES ====================
+
+let curriculumCache = null;
+let curriculumVersion = "none";
+let curriculumMtimeMs = 0;
+const lessonMap = new Map(); // lessonId -> { lesson, trackId, sectionId }
+const quickProblemMap = new Map(); // problemId -> BankProblem
+
+let realDatasetCache = null;
+let realVersion = "none";
+let realMtimeMs = 0;
+const realProblemMap = new Map(); // number -> RealProblem
+
+let lastStatCheckMs = 0;
+
+function indexCurriculum(data) {
+  lessonMap.clear();
+  quickProblemMap.clear();
+  if (!data || !Array.isArray(data.tracks)) return;
+  for (const tr of data.tracks) {
+    for (const sec of tr.sections || []) {
+      for (const lesson of sec.lessons || []) {
+        lessonMap.set(lesson.id, { lesson, trackId: tr.id, sectionId: sec.id });
+      }
+    }
+  }
+  for (const pb of data.problemBank || []) {
+    quickProblemMap.set(pb.id, pb);
+  }
+}
+
+function indexRealDataset(data) {
+  realProblemMap.clear();
+  if (!data || !Array.isArray(data.problems)) return;
+  for (const rp of data.problems) {
+    realProblemMap.set(Number(rp.id), rp);
+  }
+}
+
+function loadCurriculumFromDisk() {
+  if (!fs.existsSync(CURRICULUM_FILE)) {
+    curriculumCache = null;
+    curriculumVersion = "missing";
+    curriculumMtimeMs = 0;
+    lessonMap.clear();
+    quickProblemMap.clear();
+    return false;
+  }
+  const stat = fs.statSync(CURRICULUM_FILE);
+  const buf = fs.readFileSync(CURRICULUM_FILE);
+  const parsed = JSON.parse(buf.toString("utf8"));
+  curriculumCache = parsed;
+  curriculumMtimeMs = stat.mtimeMs;
+  curriculumVersion = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 12);
+  indexCurriculum(parsed);
+  return true;
+}
+
+function loadRealFromDisk() {
+  if (!fs.existsSync(REAL_PROBLEMS_FILE)) {
+    realDatasetCache = null;
+    realVersion = "missing";
+    realMtimeMs = 0;
+    realProblemMap.clear();
+    return false;
+  }
+  const stat = fs.statSync(REAL_PROBLEMS_FILE);
+  const buf = fs.readFileSync(REAL_PROBLEMS_FILE);
+  const parsed = JSON.parse(buf.toString("utf8"));
+  realDatasetCache = parsed;
+  realMtimeMs = stat.mtimeMs;
+  realVersion = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 12);
+  indexRealDataset(parsed);
+  return true;
+}
+
+export function reloadContentCaches() {
+  const curOk = loadCurriculumFromDisk();
+  const realOk = loadRealFromDisk();
+  lastStatCheckMs = Date.now();
+  return {
+    curOk,
+    realOk,
+    curriculumVersion,
+    realVersion,
+    lessonsCount: lessonMap.size,
+    quickCount: quickProblemMap.size,
+    realCount: realProblemMap.size,
+  };
+}
+
+function ensureFreshContent() {
+  const now = Date.now();
+  if (curriculumCache && now - lastStatCheckMs < STAT_CHECK_INTERVAL_MS) {
+    return;
+  }
+  lastStatCheckMs = now;
+  try {
+    if (fs.existsSync(CURRICULUM_FILE)) {
+      const mtime = fs.statSync(CURRICULUM_FILE).mtimeMs;
+      if (!curriculumCache || mtime !== curriculumMtimeMs) {
+        loadCurriculumFromDisk();
+      }
+    }
+  } catch {
+    // ignore stat/reload transient error
+  }
+  try {
+    if (fs.existsSync(REAL_PROBLEMS_FILE)) {
+      const mtime = fs.statSync(REAL_PROBLEMS_FILE).mtimeMs;
+      if (!realDatasetCache || mtime !== realMtimeMs) {
+        loadRealFromDisk();
+      }
+    }
+  } catch {
+    // ignore stat/reload transient error
+  }
+}
+
+export function getServerStatsSummary() {
+  ensureFreshContent();
+  return {
+    curriculumVersion,
+    realVersion,
+    lessonsCount: lessonMap.size,
+    quickCount: quickProblemMap.size,
+    realCount: realProblemMap.size,
+  };
+}
+
+// ==================== WATERMARKING ====================
+
+function encodeKeyTag(code) {
+  const digest = crypto.createHmac("sha256", getMediaSecret()).update(code).digest();
+  let bits = "";
+  for (let i = 0; i < 6; i++) {
+    const b = digest[i];
+    bits += ZW_CHARS[(b >> 6) & 3];
+    bits += ZW_CHARS[(b >> 4) & 3];
+    bits += ZW_CHARS[(b >> 2) & 3];
+    bits += ZW_CHARS[b & 3];
+  }
+  return `${ZW_START}${bits}${ZW_END}`;
+}
+
+function injectWatermarkIntoProse(text, code) {
+  if (typeof text !== "string" || !text.trim()) return text;
+  const tag = encodeKeyTag(code);
+  const parts = text.split(/(\$\$[\s\S]+?\$\$|\$(?!\$)(?:\\.|[^$\n])+?\$)/g);
+  // Even indices = prose outside math; odd indices = KaTeX/mhchem spans
+  for (let i = 0; i < parts.length; i += 2) {
+    const seg = parts[i];
+    if (seg.length >= 16) {
+      const sp = seg.indexOf(" ");
+      if (sp !== -1) {
+        parts[i] = `${seg.slice(0, sp + 1)}${tag}${seg.slice(sp + 1)}`;
+        return parts.join("");
+      }
+    }
+  }
+  for (let i = 0; i < parts.length; i += 2) {
+    const seg = parts[i];
+    const sp = seg.indexOf(" ");
+    if (sp !== -1) {
+      parts[i] = `${seg.slice(0, sp + 1)}${tag}${seg.slice(sp + 1)}`;
+      return parts.join("");
+    }
+  }
+  parts[0] = `${parts[0]}${tag}`;
+  return parts.join("");
+}
+
+function watermarkBlocksArray(blocks, code) {
+  if (!Array.isArray(blocks) || blocks.length === 0) return blocks;
+  const next = [...blocks];
+  for (let i = 0; i < next.length; i++) {
+    const b = next[i];
+    if (b && (b.type === "paragraph" || b.type === "callout") && typeof b.text === "string" && b.text.trim()) {
+      next[i] = { ...b, text: injectWatermarkIntoProse(b.text, code) };
+      return next;
+    }
+  }
+  return next;
+}
+
+function watermarkLesson(lesson, code) {
+  const clone = { ...lesson, steps: (lesson.steps || []).map((st) => ({ ...st })) };
+  let tagged = false;
+  for (let i = 0; i < clone.steps.length; i++) {
+    const st = clone.steps[i];
+    if (Array.isArray(st.blocks) && st.blocks.length > 0 && !tagged) {
+      const nextBlocks = watermarkBlocksArray(st.blocks, code);
+      if (nextBlocks !== st.blocks) {
+        clone.steps[i] = { ...st, blocks: nextBlocks };
+        tagged = true;
+      }
+    }
+    if (typeof st.prompt === "string" && st.prompt.trim()) {
+      clone.steps[i] = { ...clone.steps[i], prompt: injectWatermarkIntoProse(st.prompt, code) };
+      tagged = true;
+    }
+  }
+  return clone;
+}
+
+function watermarkQuickProblem(pb, code) {
+  const step = { ...(pb.step || {}) };
+  if (typeof step.prompt === "string" && step.prompt.trim()) {
+    step.prompt = injectWatermarkIntoProse(step.prompt, code);
+  } else if (Array.isArray(step.blocks)) {
+    step.blocks = watermarkBlocksArray(step.blocks, code);
+  }
+  return { ...pb, step };
+}
+
+function watermarkRealProblem(rp, code) {
+  const clone = { ...rp };
+  if (Array.isArray(clone.statementBlocks) && clone.statementBlocks.length > 0) {
+    clone.statementBlocks = watermarkBlocksArray(clone.statementBlocks, code);
+  } else if (typeof clone.summaryRu === "string" && clone.summaryRu.trim()) {
+    clone.summaryRu = injectWatermarkIntoProse(clone.summaryRu, code);
+  }
+  return clone;
+}
+
+function decodeWatermarkFromText(text, keys) {
+  if (typeof text !== "string" || !text) return { found: false };
+  const lookup = new Map();
+  for (const k of keys) {
+    const tag = encodeKeyTag(k.code);
+    const payload = tag.slice(ZW_START.length, tag.length - ZW_END.length);
+    lookup.set(payload, k);
+  }
+  ZW_REGEX.lastIndex = 0;
+  let match;
+  while ((match = ZW_REGEX.exec(text)) !== null) {
+    const payload = match[1];
+    const hit = lookup.get(payload);
+    if (hit) {
+      return {
+        found: true,
+        code: hit.code,
+        label: hit.label,
+        role: hit.role,
+      };
+    }
+  }
+  return { found: false };
+}
+
+// ==================== PRESENCE & RATE LIMITING ====================
+
+let presenceStore = {}; // code -> entry
+let presenceLoaded = false;
+let presenceSaveTimer = null;
+const hourlyFetchesMap = new Map(); // code -> Array<{ itemKey, ts }>
+
+function todayDateStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function loadPresenceStore() {
+  if (presenceLoaded) return presenceStore;
+  ensureDir(DATA_STORE_DIR);
+  if (fs.existsSync(PRESENCE_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(PRESENCE_FILE, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        presenceStore = parsed;
+      }
+    } catch {
+      presenceStore = {};
+    }
+  }
+  presenceLoaded = true;
+  return presenceStore;
+}
+
+export function flushPresenceSync() {
+  if (presenceSaveTimer) {
+    clearTimeout(presenceSaveTimer);
+    presenceSaveTimer = null;
+  }
+  if (!presenceLoaded) return;
+  try {
+    writeFileAtomic(PRESENCE_FILE, JSON.stringify(presenceStore, null, 2));
+  } catch {
+    // ignore flush error
+  }
+}
+
+function schedulePresenceSave() {
+  if (presenceSaveTimer) return;
+  presenceSaveTimer = setTimeout(() => {
+    presenceSaveTimer = null;
+    flushPresenceSync();
+  }, 15000);
+  if (typeof presenceSaveTimer.unref === "function") {
+    presenceSaveTimer.unref();
+  }
+}
+
+function ensurePresenceEntry(code) {
+  loadPresenceStore();
+  const today = todayDateStr();
+  let entry = presenceStore[code];
+  if (!entry || typeof entry !== "object") {
+    entry = {
+      lastSeenAt: null,
+      currentActivity: "",
+      progressSummary: null,
+      todayDate: today,
+      todayUniqueItems: [],
+      todayFetches: 0,
+      flaggedSuspicious: false,
+      lastFlaggedAt: null,
+      devices: {},
+    };
+    presenceStore[code] = entry;
+  }
+  if (entry.todayDate !== today) {
+    entry.todayDate = today;
+    entry.todayUniqueItems = [];
+    entry.todayFetches = 0;
+    entry.flaggedSuspicious = false;
+  }
+  if (!Array.isArray(entry.todayUniqueItems)) entry.todayUniqueItems = [];
+  if (!entry.devices || typeof entry.devices !== "object") entry.devices = {};
+  return entry;
+}
+
+function getClientIp(req) {
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) {
+    return xff.split(",")[0].trim().slice(0, 64);
+  }
+  const raw = req.socket?.remoteAddress || "";
+  return raw.replace(/^::ffff:/, "").slice(0, 64);
+}
+
+function recordPresence(code, deviceId, meta = {}) {
+  const entry = ensurePresenceEntry(code);
+  const nowIso = new Date().toISOString();
+  entry.lastSeenAt = nowIso;
+  if (typeof meta.activity === "string" && meta.activity.trim()) {
+    entry.currentActivity = meta.activity.trim().slice(0, 140);
+  }
+  if (meta.progressSummary && typeof meta.progressSummary === "object") {
+    const ps = meta.progressSummary;
+    entry.progressSummary = {
+      completedLessons: Number(ps.completedLessons || 0),
+      completedSteps: Number(ps.completedSteps || 0),
+      solvedQuick: Number(ps.solvedQuick || 0),
+      solvedReal: Number(ps.solvedReal || 0),
+      masteredTraps: Number(ps.masteredTraps || 0),
+    };
+  }
+  if (deviceId) {
+    const prevDev = entry.devices[deviceId] || {};
+    entry.devices[deviceId] = {
+      deviceId,
+      displayName:
+        typeof meta.displayName === "string" && meta.displayName.trim()
+          ? meta.displayName.trim().slice(0, 60)
+          : prevDev.displayName || "",
+      deviceLabel:
+        typeof meta.deviceLabel === "string" && meta.deviceLabel.trim()
+          ? meta.deviceLabel.trim().slice(0, 80)
+          : prevDev.deviceLabel || "",
+      ip: typeof meta.ip === "string" && meta.ip ? meta.ip : prevDev.ip || "",
+      lastSeenAt: nowIso,
+      currentActivity:
+        typeof meta.activity === "string" && meta.activity.trim()
+          ? meta.activity.trim().slice(0, 140)
+          : prevDev.currentActivity || "",
+    };
+  }
+  schedulePresenceSave();
+}
+
+function pruneHourlyEntries(code) {
+  const cutoff = Date.now() - 3600 * 1000;
+  const list = hourlyFetchesMap.get(code) || [];
+  const pruned = list.filter((x) => x.ts >= cutoff);
+  hourlyFetchesMap.set(code, pruned);
+  return pruned;
+}
+
+function checkAndRecordFetch(code, itemKey, role) {
+  if (role === "root_admin" || role === "admin") {
+    return { allowed: true };
+  }
+  const entry = ensurePresenceEntry(code);
+  const hourly = pruneHourlyEntries(code);
+  const inHour = hourly.some((x) => x.itemKey === itemKey);
+  const todaySet = new Set(entry.todayUniqueItems);
+  const inToday = todaySet.has(itemKey);
+
+  if (inHour && inToday) {
+    return { allowed: true };
+  }
+
+  const now = Date.now();
+  const hourUniqueCount = new Set(hourly.map((x) => x.itemKey)).size;
+  if ((!inHour && hourUniqueCount >= RATE_LIMIT_HOURLY) || (!inToday && todaySet.size >= RATE_LIMIT_DAILY)) {
+    entry.flaggedSuspicious = true;
+    entry.lastFlaggedAt = new Date(now).toISOString();
+    flushPresenceSync();
+    return { allowed: false, reason: "RATE_LIMITED" };
+  }
+
+  if (!inHour) {
+    hourly.push({ itemKey, ts: now });
+    hourlyFetchesMap.set(code, hourly);
+  }
+  if (!inToday) {
+    todaySet.add(itemKey);
+    entry.todayUniqueItems = Array.from(todaySet);
+    entry.todayFetches = todaySet.size;
+    schedulePresenceSave();
+  }
+  return { allowed: true };
+}
+
+function buildPresenceView(record) {
+  const entry = ensurePresenceEntry(record.code);
+  const now = Date.now();
+  const hourly = pruneHourlyEntries(record.code);
+  const hourFetches = new Set(hourly.map((x) => x.itemKey)).size;
+  const devicesMap = entry.devices || {};
+  const activations = Array.isArray(record.activations) ? record.activations : [];
+
+  const mergedDevices = [];
+  const seenDevIds = new Set();
+  for (const act of activations) {
+    seenDevIds.add(act.deviceId);
+    const pDev = devicesMap[act.deviceId] || {};
+    const seenAt = pDev.lastSeenAt || act.at || null;
+    const devOnline = seenAt ? now - Date.parse(seenAt) < ONLINE_TTL_MS : false;
+    mergedDevices.push({
+      deviceId: act.deviceId,
+      displayName: pDev.displayName || act.displayName || "Участник",
+      deviceLabel: pDev.deviceLabel || act.deviceLabel || "",
+      ip: pDev.ip || act.ip || "",
+      lastSeenAt: seenAt,
+      currentActivity: pDev.currentActivity || "",
+      isOnline: devOnline,
+    });
+  }
+  for (const [devId, pDev] of Object.entries(devicesMap)) {
+    if (seenDevIds.has(devId)) continue;
+    const devOnline = pDev.lastSeenAt ? now - Date.parse(pDev.lastSeenAt) < ONLINE_TTL_MS : false;
+    mergedDevices.push({
+      deviceId: devId,
+      displayName: pDev.displayName || "Участник",
+      deviceLabel: pDev.deviceLabel || "",
+      ip: pDev.ip || "",
+      lastSeenAt: pDev.lastSeenAt || null,
+      currentActivity: pDev.currentActivity || "",
+      isOnline: devOnline,
+    });
+  }
+  mergedDevices.sort((a, b) => Date.parse(b.lastSeenAt || 0) - Date.parse(a.lastSeenAt || 0));
+
+  const lastSeenTs = entry.lastSeenAt ? Date.parse(entry.lastSeenAt) : 0;
+  const isOnline =
+    (lastSeenTs > 0 && now - lastSeenTs < ONLINE_TTL_MS) ||
+    mergedDevices.some((d) => d.isOnline);
+  const onlineDevices = mergedDevices.filter((d) => d.isOnline).length;
+
+  return {
+    isOnline,
+    lastSeenAt: entry.lastSeenAt || (mergedDevices[0]?.lastSeenAt ?? null),
+    currentActivity: entry.currentActivity || (mergedDevices[0]?.currentActivity ?? ""),
+    onlineDevices,
+    todayFetches: entry.todayFetches || 0,
+    hourFetches,
+    flaggedSuspicious: Boolean(entry.flaggedSuspicious),
+    lastFlaggedAt: entry.lastFlaggedAt || null,
+    progressSummary: entry.progressSummary || null,
+    devices: mergedDevices,
+  };
+}
+
+// ==================== MEDIA SIGNING ====================
+
+function signMediaUrl(rawPath) {
+  const filename = path.basename(String(rawPath || ""));
+  if (!filename) return rawPath;
+  const exp = Math.floor(Date.now() / 1000) + MEDIA_TOKEN_TTL_SEC;
+  const sig = crypto
+    .createHmac("sha256", getMediaSecret())
+    .update(`${filename}:${exp}`)
+    .digest("hex")
+    .slice(0, 24);
+  return `/api/media/${encodeURIComponent(filename)}?t=${exp}.${sig}`;
+}
+
+function verifyMediaToken(filename, token) {
+  if (typeof token !== "string" || !token.includes(".")) return false;
+  const [expStr, sig] = token.split(".");
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || Math.floor(Date.now() / 1000) > exp) return false;
+  const expected = crypto
+    .createHmac("sha256", getMediaSecret())
+    .update(`${filename}:${expStr}`)
+    .digest("hex")
+    .slice(0, 24);
+  if (!sig || sig.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+}
+
+// ==================== HTTP HELPERS ====================
+
+function applyCorsAndSecurityHeaders(req, res) {
+  const allowedCfg = (process.env.CORS_ORIGINS || "*").trim();
+  const origin = req.headers.origin;
+  if (allowedCfg === "*") {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+  } else if (origin) {
+    const allowedList = allowedCfg.split(",").map((s) => s.trim()).filter(Boolean);
+    if (allowedList.includes(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    }
+  }
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, x-access-key, x-device-id");
+  res.setHeader("Access-Control-Max-Age", "86400");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+}
+
+function sendJson(req, res, status, payload) {
+  const raw = Buffer.from(JSON.stringify(payload), "utf8");
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  const acceptEnc = String(req.headers["accept-encoding"] || "");
+  if (raw.length > 1024 && acceptEnc.includes("gzip")) {
+    const gz = zlib.gzipSync(raw);
+    res.setHeader("Content-Encoding", "gzip");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.end(gz);
+    return;
+  }
+  res.end(raw);
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+
+    req.on("data", (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        reject(new Error("BODY_TOO_LARGE"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on("end", () => {
+      if (chunks.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        reject(new Error("INVALID_JSON"));
+      }
+    });
+
+    req.on("error", (err) => reject(err));
+  });
+}
+
+function getHeaderKey(req) {
+  const raw = req.headers["x-access-key"];
+  if (typeof raw !== "string") return "";
+  return raw.trim().toUpperCase();
+}
+
+function getHeaderDeviceId(req) {
+  const raw = req.headers["x-device-id"];
+  if (typeof raw !== "string") return "";
+  return raw.trim().slice(0, 80);
+}
+
+function requireValidUser(req, res, keys) {
+  const headerKey = getHeaderKey(req);
+  if (!headerKey) {
+    sendJson(req, res, 401, { ok: false, error: "Требуется ключ доступа" });
+    return null;
+  }
+  const found = keys.find((k) => k.code === headerKey);
+  if (!found) {
+    sendJson(req, res, 401, { ok: false, error: "Ключ недействителен" });
+    return null;
+  }
+  if (found.revoked) {
+    sendJson(req, res, 403, { ok: false, error: "Ключ отозван администратором" });
+    return null;
+  }
+  if (isKeyExpired(found)) {
+    sendJson(req, res, 403, { ok: false, error: "Срок действия ключа истёк" });
+    return null;
+  }
+  const deviceId = getHeaderDeviceId(req);
+  if (found.role === "user" && deviceId) {
+    const activations = Array.isArray(found.activations) ? found.activations : [];
+    if (!activations.some((a) => a.deviceId === deviceId)) {
+      sendJson(req, res, 401, {
+        ok: false,
+        code: "DEVICE_REVOKED",
+        error: "Сессия устройства сброшена администратором. Войдите по ключу заново.",
+      });
+      return null;
+    }
+  }
+  return {
+    record: found,
+    access: sanitizeAccessConfig(found.access, found.role),
+    deviceId,
+  };
+}
+
+function requireAdmin(req, res, keys) {
+  const headerKey = getHeaderKey(req);
+  if (!headerKey) {
+    sendJson(req, res, 401, { ok: false, error: "Требуется ключ доступа" });
+    return null;
+  }
+  const found = keys.find((k) => k.code === headerKey);
+  if (!found || found.revoked) {
+    sendJson(req, res, 403, { ok: false, error: "Ключ недействителен или отозван" });
+    return null;
+  }
+  if (found.role !== "root_admin" && found.role !== "admin") {
+    sendJson(req, res, 403, { ok: false, error: "Недостаточно прав (нужен ключ администратора)" });
+    return null;
+  }
+  return found;
+}
+
+// ==================== API MIDDLEWARE ====================
+
+export function createApiMiddleware() {
+  loadKeysStore();
+  loadPresenceStore();
+  getMediaSecret();
+  reloadContentCaches();
+
+  return async function olympChemApiMiddleware(req, res, next) {
+    const reqUrl = req.url || "/";
+    if (!reqUrl.startsWith("/api/")) {
+      if (typeof next === "function") next();
+      return;
+    }
+
+    applyCorsAndSecurityHeaders(req, res);
+    const method = (req.method || "GET").toUpperCase();
+    if (method === "OPTIONS") {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
+    const url = new URL(reqUrl, "http://localhost");
+    const pathname = url.pathname;
+
+    try {
+      // Health check
+      if (method === "GET" && pathname === "/api/health") {
+        const stats = getServerStatsSummary();
+        sendJson(req, res, 200, {
+          ok: true,
+          mode: "server",
+          ...stats,
+          uptimeSec: Math.round(process.uptime()),
+        });
+        return;
+      }
+
+      // Auth: login
+      if (method === "POST" && pathname === "/api/auth/login") {
+        const body = await readJsonBody(req);
+        const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+        const displayName =
+          typeof body.displayName === "string" ? body.displayName.trim().slice(0, 60) : "";
+        const deviceId =
+          typeof body.deviceId === "string" && body.deviceId.trim()
+            ? body.deviceId.trim().slice(0, 80)
+            : `dev-${crypto.randomBytes(4).toString("hex")}`;
+        const deviceLabel =
+          typeof body.deviceLabel === "string" ? body.deviceLabel.trim().slice(0, 80) : "";
+        const ip = getClientIp(req);
+
+        if (!code) {
+          sendJson(req, res, 400, { ok: false, error: "Введите ключ доступа" });
+          return;
+        }
+
+        const keys = loadKeysStore();
+        const idx = keys.findIndex((k) => k.code === code);
+        if (idx === -1) {
+          sendJson(req, res, 401, { ok: false, error: "Неверный ключ доступа" });
+          return;
+        }
+
+        const record = keys[idx];
+        if (record.revoked) {
+          sendJson(req, res, 403, { ok: false, error: "Ключ деактивирован администратором" });
+          return;
+        }
+        if (isKeyExpired(record)) {
+          sendJson(req, res, 403, { ok: false, error: "Срок действия ключа истёк" });
+          return;
+        }
+
+        const activations = Array.isArray(record.activations) ? [...record.activations] : [];
+        const existingActIdx = activations.findIndex((a) => a.deviceId === deviceId);
+        const fallbackName =
+          displayName ||
+          (record.role === "root_admin"
+            ? "Первоадмин"
+            : record.role === "admin"
+            ? "Администратор"
+            : record.label || "Участник");
+
+        if (existingActIdx === -1) {
+          if (record.maxUses !== null && record.usedCount >= record.maxUses) {
+            sendJson(req, res, 403, {
+              ok: false,
+              error: `Лимит активаций ключа исчерпан (${record.usedCount}/${record.maxUses})`,
+            });
+            return;
+          }
+          activations.push({
+            deviceId,
+            displayName: fallbackName,
+            deviceLabel: deviceLabel || undefined,
+            ip,
+            at: new Date().toISOString(),
+          });
+        } else {
+          activations[existingActIdx] = {
+            ...activations[existingActIdx],
+            displayName: displayName || activations[existingActIdx].displayName || fallbackName,
+            deviceLabel: deviceLabel || activations[existingActIdx].deviceLabel,
+            ip,
+            at: new Date().toISOString(),
+          };
+        }
+
+        keys[idx] = {
+          ...record,
+          activations,
+          usedCount: activations.length,
+        };
+        saveKeysStore(keys);
+        recordPresence(record.code, deviceId, {
+          displayName: fallbackName,
+          deviceLabel,
+          ip,
+          activity: "Вход в приложение",
+        });
+
+        sendJson(req, res, 200, {
+          ok: true,
+          session: {
+            code: record.code,
+            role: record.role,
+            label: record.label,
+            displayName: fallbackName,
+            access: sanitizeAccessConfig(record.access, record.role),
+          },
+        });
+        return;
+      }
+
+      // Auth: verify current key
+      if (method === "GET" && pathname === "/api/auth/verify") {
+        ensureFreshContent();
+        const code = getHeaderKey(req);
+        if (!code) {
+          sendJson(req, res, 200, { valid: false });
+          return;
+        }
+        const keys = loadKeysStore();
+        const found = keys.find((k) => k.code === code);
+        if (!found || found.revoked || isKeyExpired(found)) {
+          sendJson(req, res, 200, { valid: false });
+          return;
+        }
+        const deviceId = getHeaderDeviceId(req);
+        if (found.role === "user" && deviceId) {
+          const activations = Array.isArray(found.activations) ? found.activations : [];
+          if (!activations.some((a) => a.deviceId === deviceId)) {
+            sendJson(req, res, 200, { valid: false, reason: "DEVICE_REVOKED" });
+            return;
+          }
+        }
+        sendJson(req, res, 200, {
+          valid: true,
+          role: found.role,
+          label: found.label,
+          access: sanitizeAccessConfig(found.access, found.role),
+          curriculumVersion,
+        });
+        return;
+      }
+
+      // Presence heartbeat
+      if (method === "POST" && pathname === "/api/ping") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const body = await readJsonBody(req);
+        const ip = getClientIp(req);
+        recordPresence(auth.record.code, auth.deviceId || getHeaderDeviceId(req), {
+          deviceLabel: typeof body.deviceLabel === "string" ? body.deviceLabel : undefined,
+          ip,
+          activity: typeof body.activity === "string" ? body.activity : undefined,
+          progressSummary: body.progressSummary,
+        });
+
+        sendJson(req, res, 200, {
+          ok: true,
+          valid: true,
+          serverTime: new Date().toISOString(),
+          curriculumVersion,
+          realVersion,
+          access: auth.access,
+        });
+        return;
+      }
+
+      // Catalog (lightweight metadata only — zero module steps or problem statements!)
+      if (method === "GET" && pathname === "/api/catalog") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        if (!curriculumCache) {
+          sendJson(req, res, 404, { ok: false, error: "Файл курса curriculum.json не найден на сервере" });
+          return;
+        }
+
+        const { access } = auth;
+        const tracks = (curriculumCache.tracks || []).map((tr) => {
+          const trackUnlocked = access.allowedTracks.includes(tr.id);
+          if (!trackUnlocked) {
+            return {
+              id: tr.id,
+              shortSuffix: tr.shortSuffix,
+              title: tr.title,
+              subtitle: tr.subtitle,
+              totalProblems: tr.totalProblems,
+              sections: [],
+            };
+          }
+          const sections = (tr.sections || []).map((sec) => {
+            const lessons = (sec.lessons || [])
+              .filter((l) => isGradeAllowedServer(l.gradeLevel, access))
+              .map((l) => ({
+                id: l.id,
+                index: l.index,
+                title: l.title,
+                subtitle: l.subtitle,
+                gradeLevel: l.gradeLevel,
+                inorganicGroup: l.inorganicGroup,
+                problemCount: l.problemCount,
+                frequencyPct: l.frequencyPct,
+                avgDifficulty: l.avgDifficulty,
+                stepCount: Array.isArray(l.steps) ? l.steps.length : 0,
+                steps: [],
+              }));
+            return {
+              id: sec.id,
+              shortName: sec.shortName,
+              fullName: sec.fullName,
+              headerTitle: sec.headerTitle,
+              problemCount: sec.problemCount,
+              frequencyPct: sec.frequencyPct,
+              avgDifficulty: sec.avgDifficulty,
+              lessons,
+            };
+          });
+          return {
+            id: tr.id,
+            shortSuffix: tr.shortSuffix,
+            title: tr.title,
+            subtitle: tr.subtitle,
+            totalProblems: tr.totalProblems,
+            sections,
+          };
+        });
+
+        const problemBank = access.bankQuick
+          ? (curriculumCache.problemBank || [])
+              .filter((pb) => isQuickProblemAllowedServer(pb, access))
+              .map((pb) => ({
+                id: pb.id,
+                trackId: pb.trackId,
+                section: pb.section,
+                inorganicGroup: pb.inorganicGroup,
+                gradeLevel: pb.gradeLevel,
+                difficulty: pb.difficulty,
+                title: pb.title,
+                tags: pb.tags,
+                exerciseKind: pb.step?.exerciseKind || "choice",
+              }))
+          : [];
+
+        const trapsCount = access.trapsAccess ? (curriculumCache.trapsDeck || []).length : 0;
+        const realProblemsCount =
+          access.bankReal && realDatasetCache
+            ? (realDatasetCache.problems || []).filter((rp) => isRealProblemAllowedServer(rp, access)).length
+            : 0;
+
+        sendJson(req, res, 200, {
+          ok: true,
+          version: curriculumVersion,
+          generatedAt: curriculumCache.generatedAt,
+          totalValidProblems: curriculumCache.totalValidProblems || 773,
+          tracks,
+          problemBank,
+          trapsCount,
+          realProblemsCount,
+        });
+        return;
+      }
+
+      // Single Lesson on click
+      if (method === "GET" && pathname.startsWith("/api/lesson/")) {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const lessonId = decodeURIComponent(pathname.slice("/api/lesson/".length)).trim();
+        const hit = lessonMap.get(lessonId);
+        if (!hit) {
+          sendJson(req, res, 404, { ok: false, error: "Модуль не найден" });
+          return;
+        }
+        const { lesson, trackId } = hit;
+        if (!auth.access.allowedTracks.includes(trackId) || !isGradeAllowedServer(lesson.gradeLevel, auth.access)) {
+          sendJson(req, res, 403, { ok: false, error: "Этот модуль не входит в ваш тариф подписки" });
+          return;
+        }
+
+        const rate = checkAndRecordFetch(auth.record.code, `lesson:${lessonId}`, auth.record.role);
+        if (!rate.allowed) {
+          sendJson(req, res, 429, {
+            ok: false,
+            code: "RATE_LIMITED",
+            error: "Превышен суточный или часовой лимит открытий заданий. Попробуйте позже.",
+          });
+          return;
+        }
+
+        const payloadLesson =
+          auth.record.role === "user" ? watermarkLesson(lesson, auth.record.code) : lesson;
+        recordPresence(auth.record.code, auth.deviceId, {
+          ip: getClientIp(req),
+          activity: `Модуль: ${lesson.title}`,
+        });
+
+        sendJson(req, res, 200, {
+          ok: true,
+          version: curriculumVersion,
+          lesson: payloadLesson,
+        });
+        return;
+      }
+
+      // Single Quick Bank problem on click
+      if (method === "GET" && pathname.startsWith("/api/quick-problem/")) {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const problemId = decodeURIComponent(pathname.slice("/api/quick-problem/".length)).trim();
+        const pb = quickProblemMap.get(problemId);
+        if (!pb) {
+          sendJson(req, res, 404, { ok: false, error: "Задача не найдена" });
+          return;
+        }
+        if (!isQuickProblemAllowedServer(pb, auth.access)) {
+          sendJson(req, res, 403, { ok: false, error: "Нет доступа к этой задаче по тарифу" });
+          return;
+        }
+
+        const rate = checkAndRecordFetch(auth.record.code, `quick:${problemId}`, auth.record.role);
+        if (!rate.allowed) {
+          sendJson(req, res, 429, {
+            ok: false,
+            code: "RATE_LIMITED",
+            error: "Превышен лимит открытий заданий. Попробуйте позже.",
+          });
+          return;
+        }
+
+        const payloadProblem =
+          auth.record.role === "user" ? watermarkQuickProblem(pb, auth.record.code) : pb;
+        recordPresence(auth.record.code, auth.deviceId, {
+          ip: getClientIp(req),
+          activity: `Быстрая задача: ${pb.title}`,
+        });
+
+        sendJson(req, res, 200, {
+          ok: true,
+          version: curriculumVersion,
+          problem: payloadProblem,
+        });
+        return;
+      }
+
+      // Real Problems lightweight catalog (zero statements/solutions)
+      if (method === "GET" && pathname === "/api/real-problems/catalog") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        if (!auth.access.bankReal) {
+          sendJson(req, res, 403, { ok: false, error: "Архив реальных олимпиад закрыт на вашем тарифе" });
+          return;
+        }
+        if (!realDatasetCache) {
+          sendJson(req, res, 404, { ok: false, error: "Архив реальных задач не найден на сервере" });
+          return;
+        }
+
+        const items = (realDatasetCache.problems || [])
+          .filter((rp) => isRealProblemAllowedServer(rp, auth.access))
+          .map((rp) => ({
+            id: rp.id,
+            olympiad: rp.olympiad,
+            stage: rp.stage,
+            olympiadKey: rp.olympiadKey,
+            year: rp.year,
+            grade: rp.grade,
+            tour: rp.tour,
+            problemNum: rp.problemNum,
+            title: rp.title,
+            lessonTitle: rp.lessonTitle,
+            section: rp.section,
+            inorganicGroup: rp.inorganicGroup,
+            difficulty: rp.difficulty,
+            summaryRu: rp.summaryRu,
+            keyConcepts: rp.keyConcepts || [],
+            namedReactions: rp.namedReactions || [],
+            keySubstances: rp.keySubstances || [],
+            hasVisualScheme: Boolean(rp.hasVisualScheme),
+            visualKind: rp.visualKind,
+            hasSolution: Boolean(rp.hasSolution),
+            statementLen: rp.statementLen || 0,
+            statementImageCount: Array.isArray(rp.statementImages) ? rp.statementImages.length : 0,
+            solutionImageCount: Array.isArray(rp.solutionImages) ? rp.solutionImages.length : 0,
+          }));
+
+        sendJson(req, res, 200, {
+          ok: true,
+          version: realVersion,
+          generatedAt: realDatasetCache.generatedAt,
+          total: items.length,
+          problems: items,
+        });
+        return;
+      }
+
+      // Single Real Problem on click (signed media URLs + watermark)
+      if (method === "GET" && pathname.startsWith("/api/real-problem/")) {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const idRaw = decodeURIComponent(pathname.slice("/api/real-problem/".length)).trim();
+        const problemId = Number(idRaw);
+        const rp = Number.isFinite(problemId) ? realProblemMap.get(problemId) : null;
+        if (!rp) {
+          sendJson(req, res, 404, { ok: false, error: "Олимпиадная задача не найдена" });
+          return;
+        }
+        if (!isRealProblemAllowedServer(rp, auth.access)) {
+          sendJson(req, res, 403, { ok: false, error: "Нет доступа к этой задаче по текущему тарифу" });
+          return;
+        }
+
+        const rate = checkAndRecordFetch(auth.record.code, `real:${problemId}`, auth.record.role);
+        if (!rate.allowed) {
+          sendJson(req, res, 429, {
+            ok: false,
+            code: "RATE_LIMITED",
+            error: "Превышен лимит открытий олимпиадных задач. Попробуйте позже.",
+          });
+          return;
+        }
+
+        const signed = {
+          ...rp,
+          statementImages: Array.isArray(rp.statementImages)
+            ? rp.statementImages.map((src) => signMediaUrl(src))
+            : undefined,
+          solutionImages: Array.isArray(rp.solutionImages)
+            ? rp.solutionImages.map((src) => signMediaUrl(src))
+            : undefined,
+        };
+        const payloadProblem =
+          auth.record.role === "user" ? watermarkRealProblem(signed, auth.record.code) : signed;
+
+        recordPresence(auth.record.code, auth.deviceId, {
+          ip: getClientIp(req),
+          activity: `Реальная #${rp.id}: ${rp.title}`,
+        });
+
+        sendJson(req, res, 200, {
+          ok: true,
+          version: realVersion,
+          problem: payloadProblem,
+        });
+        return;
+      }
+
+      // Protected WebP Media endpoint (requires valid signed query token OR valid key header)
+      if (method === "GET" && pathname.startsWith("/api/media/")) {
+        const filename = decodeURIComponent(pathname.slice("/api/media/".length)).trim();
+        if (!/^[a-zA-Z0-9._-]+\.(webp|png|jpg|jpeg|svg)$/.test(filename)) {
+          sendJson(req, res, 400, { ok: false, error: "Некорректное имя файла" });
+          return;
+        }
+        const token = url.searchParams.get("t") || "";
+        const tokenValid = verifyMediaToken(filename, token);
+        if (!tokenValid) {
+          const keys = loadKeysStore();
+          const auth = requireValidUser(req, res, keys);
+          if (!auth) return;
+        }
+        const fullPath = path.join(REAL_MEDIA_DIR, filename);
+        const resolved = path.resolve(fullPath);
+        if (!resolved.startsWith(path.resolve(REAL_MEDIA_DIR) + path.sep) || !fs.existsSync(resolved)) {
+          sendJson(req, res, 404, { ok: false, error: "Изображение не найдено" });
+          return;
+        }
+        const ext = path.extname(filename).toLowerCase();
+        const data = fs.readFileSync(resolved);
+        res.statusCode = 200;
+        res.setHeader("Content-Type", MEDIA_MIME[ext] || "application/octet-stream");
+        res.setHeader("Cache-Control", "private, max-age=1800");
+        res.end(data);
+        return;
+      }
+
+      // Traps Deck
+      if (method === "GET" && pathname === "/api/traps") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        if (!auth.access.trapsAccess) {
+          sendJson(req, res, 403, { ok: false, error: "Колода ловушек не входит в текущий тариф" });
+          return;
+        }
+        sendJson(req, res, 200, {
+          ok: true,
+          version: curriculumVersion,
+          traps: curriculumCache?.trapsDeck || [],
+        });
+        return;
+      }
+
+      // Keys management (admin only)
+      if (pathname === "/api/keys" && method === "GET") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+        const enriched = keys.map((k) => ({
+          ...k,
+          presence: buildPresenceView(k),
+        }));
+        const onlineCount = enriched.filter((k) => k.presence.isOnline).length;
+        sendJson(req, res, 200, {
+          ok: true,
+          onlineCount,
+          serverTime: new Date().toISOString(),
+          curriculumVersion,
+          keys: enriched,
+        });
+        return;
+      }
+
+      if (pathname === "/api/keys" && method === "POST") {
+        const keys = loadKeysStore();
+        const actor = requireAdmin(req, res, keys);
+        if (!actor) return;
+
+        const body = await readJsonBody(req);
+        const role = body.role === "admin" ? "admin" : "user";
+        const label =
+          typeof body.label === "string" && body.label.trim()
+            ? body.label.trim().slice(0, 80)
+            : role === "admin"
+            ? "Администратор"
+            : "Ученик";
+        let maxUses = null;
+        if (body.maxUses !== null && body.maxUses !== undefined && body.maxUses !== "") {
+          const parsedMax = Number(body.maxUses);
+          if (Number.isFinite(parsedMax) && parsedMax >= 1) {
+            maxUses = Math.floor(parsedMax);
+          }
+        }
+        const rawCount = Number(body.count ?? 1);
+        const count = Number.isFinite(rawCount)
+          ? Math.min(20, Math.max(1, Math.floor(rawCount)))
+          : 1;
+        const access = sanitizeAccessConfig(body.access, role);
+
+        const existingSet = new Set(keys.map((k) => k.code));
+        const created = [];
+        const now = new Date().toISOString();
+
+        for (let i = 0; i < count; i++) {
+          const code = generateUniqueCode(role, existingSet, access.presetId);
+          created.push({
+            code,
+            role,
+            label: count > 1 ? `${label} #${i + 1}` : label,
+            maxUses,
+            usedCount: 0,
+            activations: [],
+            createdAt: now,
+            createdBy: actor.code,
+            revoked: false,
+            access,
+          });
+        }
+
+        const updated = [...keys.slice(0, 1), ...created, ...keys.slice(1)];
+        saveKeysStore(updated);
+        sendJson(req, res, 201, { ok: true, keys: created });
+        return;
+      }
+
+      if (pathname.startsWith("/api/keys/") && pathname.endsWith("/reset-devices") && method === "POST") {
+        const rawCode = pathname.slice("/api/keys/".length, pathname.length - "/reset-devices".length);
+        const targetCode = decodeURIComponent(rawCode).trim().toUpperCase();
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const targetIdx = keys.findIndex((k) => k.code === targetCode);
+        if (targetIdx === -1) {
+          sendJson(req, res, 404, { ok: false, error: "Ключ не найден" });
+          return;
+        }
+        if (targetCode === ROOT_ADMIN_KEY) {
+          sendJson(req, res, 400, { ok: false, error: "Нельзя сбросить ключ первоадмина" });
+          return;
+        }
+
+        const nowIso = new Date().toISOString();
+        keys[targetIdx] = {
+          ...keys[targetIdx],
+          activations: [],
+          usedCount: 0,
+          devicesResetAt: nowIso,
+        };
+        saveKeysStore(keys);
+
+        const pEntry = ensurePresenceEntry(targetCode);
+        pEntry.devices = {};
+        pEntry.lastSeenAt = null;
+        pEntry.currentActivity = "Устройства сброшены";
+        flushPresenceSync();
+
+        sendJson(req, res, 200, { ok: true, key: keys[targetIdx] });
+        return;
+      }
+
+      if (pathname.startsWith("/api/keys/")) {
+        const targetCode = decodeURIComponent(pathname.slice("/api/keys/".length))
+          .trim()
+          .toUpperCase();
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const targetIdx = keys.findIndex((k) => k.code === targetCode);
+        if (targetIdx === -1) {
+          sendJson(req, res, 404, { ok: false, error: "Ключ не найден" });
+          return;
+        }
+
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          if (targetCode === ROOT_ADMIN_KEY && body.revoked === true) {
+            sendJson(req, res, 400, { ok: false, error: "Нельзя отозвать ключ первоадмина" });
+            return;
+          }
+          const curr = keys[targetIdx];
+          const nextRole =
+            targetCode !== ROOT_ADMIN_KEY && (body.role === "admin" || body.role === "user")
+              ? body.role
+              : curr.role;
+          const nextAccess =
+            body.access !== undefined
+              ? sanitizeAccessConfig(body.access, nextRole)
+              : sanitizeAccessConfig(curr.access, nextRole);
+          keys[targetIdx] = {
+            ...curr,
+            role: nextRole,
+            revoked: typeof body.revoked === "boolean" ? body.revoked : curr.revoked,
+            label:
+              typeof body.label === "string" && body.label.trim()
+                ? body.label.trim().slice(0, 80)
+                : curr.label,
+            maxUses:
+              body.maxUses === null
+                ? null
+                : typeof body.maxUses === "number" && body.maxUses >= 1
+                ? Math.floor(body.maxUses)
+                : curr.maxUses,
+            access: nextAccess,
+          };
+          saveKeysStore(keys);
+          sendJson(req, res, 200, { ok: true, key: keys[targetIdx] });
+          return;
+        }
+
+        if (method === "DELETE") {
+          if (targetCode === ROOT_ADMIN_KEY) {
+            sendJson(req, res, 400, { ok: false, error: "Нельзя удалить ключ первоадмина" });
+            return;
+          }
+          const nextKeys = keys.filter((k) => k.code !== targetCode);
+          saveKeysStore(nextKeys);
+          loadPresenceStore();
+          delete presenceStore[targetCode];
+          flushPresenceSync();
+          sendJson(req, res, 200, { ok: true });
+          return;
+        }
+      }
+
+      // Admin-only full curriculum download & save
+      if (pathname === "/api/curriculum" && method === "GET") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        ensureFreshContent();
+        if (!fs.existsSync(CURRICULUM_FILE)) {
+          sendJson(req, res, 404, { ok: false, error: "Файл curriculum.json не найден" });
+          return;
+        }
+        const raw = fs.readFileSync(CURRICULUM_FILE);
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
+        const acceptEnc = String(req.headers["accept-encoding"] || "");
+        if (raw.length > 1024 && acceptEnc.includes("gzip")) {
+          res.setHeader("Content-Encoding", "gzip");
+          res.setHeader("Vary", "Accept-Encoding");
+          res.end(zlib.gzipSync(raw));
+          return;
+        }
+        res.end(raw);
+        return;
+      }
+
+      if (pathname === "/api/curriculum" && method === "PUT") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const body = await readJsonBody(req);
+        if (!body || !Array.isArray(body.tracks) || body.tracks.length === 0) {
+          sendJson(req, res, 400, { ok: false, error: "Некорректная структура курса (нет tracks)" });
+          return;
+        }
+
+        ensureDir(DATA_STORE_DIR);
+        ensureDir(SERVER_DATA_DIR);
+        if (!fs.existsSync(BACKUP_FILE) && fs.existsSync(CURRICULUM_FILE)) {
+          fs.copyFileSync(CURRICULUM_FILE, BACKUP_FILE);
+        }
+
+        const savedAt = new Date().toISOString();
+        const payload = {
+          ...body,
+          generatedAt: savedAt,
+        };
+        writeFileAtomic(CURRICULUM_FILE, JSON.stringify(payload, null, 2));
+        const info = reloadContentCaches();
+        sendJson(req, res, 200, { ok: true, savedAt, version: info.curriculumVersion });
+        return;
+      }
+
+      if (pathname === "/api/curriculum/reset" && method === "POST") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        if (!fs.existsSync(BACKUP_FILE)) {
+          sendJson(req, res, 404, { ok: false, error: "Резервная копия курса ещё не создана" });
+          return;
+        }
+        const backupRaw = fs.readFileSync(BACKUP_FILE, "utf8");
+        writeFileAtomic(CURRICULUM_FILE, backupRaw);
+        const info = reloadContentCaches();
+        sendJson(req, res, 200, { ok: true, restored: true, version: info.curriculumVersion });
+        return;
+      }
+
+      if (pathname === "/api/admin/reload" && method === "POST") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const info = reloadContentCaches();
+        sendJson(req, res, 200, { ok: true, ...info });
+        return;
+      }
+
+      if (pathname === "/api/admin/decode-watermark" && method === "POST") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const body = await readJsonBody(req);
+        const text = typeof body.text === "string" ? body.text : "";
+        const match = decodeWatermarkFromText(text, keys);
+        sendJson(req, res, 200, { ok: true, match });
+        return;
+      }
+
+      sendJson(req, res, 404, { ok: false, error: `Неизвестный маршрут: ${method} ${pathname}` });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Ошибка сервера";
+      if (msg === "BODY_TOO_LARGE") {
+        sendJson(req, res, 413, { ok: false, error: "Слишком большой размер запроса" });
+        return;
+      }
+      if (msg === "INVALID_JSON") {
+        sendJson(req, res, 400, { ok: false, error: "Некорректный JSON" });
+        return;
+      }
+      sendJson(req, res, 500, { ok: false, error: msg });
+    }
+  };
+}

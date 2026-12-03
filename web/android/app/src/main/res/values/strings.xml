@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ОлимпХим</string>
+    <string name="title_activity_main">ОлимпХим</string>
+    <string name="package_name">ru.olympchem.app</string>
+    <string name="custom_url_scheme">ru.olympchem.app</string>
+</resources>

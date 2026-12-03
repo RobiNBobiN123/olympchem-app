@@ -1,0 +1,74 @@
+:root {
+  --font-display: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-body: "Onest", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  --backdrop: #EEF2F6;
+  --surface: #FFFFFF;
+  --surface-subtle: #F8FAFC;
+  --ink: #1E293B;
+  --ink-muted: #64748B;
+  --border: #E2E8F0;
+  --border-strong: #CBD5E1;
+
+  --danger: #FF4B4B;
+  --danger-dark: #D33131;
+  --danger-soft: #FFF0F0;
+
+  --gold: #FFC800;
+  --gold-dark: #D9A400;
+
+  /* Default section palette (Inorganic emerald-lime) */
+  --sec-accent: #58CC02;
+  --sec-dark: #46A302;
+  --sec-bright: #89E219;
+  --sec-soft: #EEFCE3;
+  --sec-ink: #2B6B00;
+}
+
+.phone-shell[data-section="inorganic"] {
+  --sec-accent: #58CC02;
+  --sec-dark: #46A302;
+  --sec-bright: #89E219;
+  --sec-soft: #EEFCE3;
+  --sec-ink: #2B6B00;
+}
+
+.phone-shell[data-section="physical"] {
+  --sec-accent: #1CB0F6;
+  --sec-dark: #148CC7;
+  --sec-bright: #5CD0FF;
+  --sec-soft: #E7F7FF;
+  --sec-ink: #0C5C87;
+}
+
+.phone-shell[data-section="organic"] {
+  --sec-accent: #FF9600;
+  --sec-dark: #CC7700;
+  --sec-bright: #FFB833;
+  --sec-soft: #FFF5E5;
+  --sec-ink: #8A4F00;
+}
+
+.phone-shell[data-section="analytical"] {
+  --sec-accent: #00BFA5;
+  --sec-dark: #009681;
+  --sec-bright: #2DE0C8;
+  --sec-soft: #E6FAF7;
+  --sec-ink: #005C4F;
+}
+
+.phone-shell[data-section="general"] {
+  --sec-accent: #6366F1;
+  --sec-dark: #4338CA;
+  --sec-bright: #818CF8;
+  --sec-soft: #EEF2FF;
+  --sec-ink: #312E81;
+}
+
+.phone-shell[data-section="biochem_polymers"] {
+  --sec-accent: #E54B8B;
+  --sec-dark: #B8326B;
+  --sec-bright: #FF78B1;
+  --sec-soft: #FCEAF2;
+  --sec-ink: #7F1D48;
+}

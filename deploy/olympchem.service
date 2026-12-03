@@ -1,0 +1,17 @@
+[Unit]
+Description=OlympChem Protected Trainer Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/olympchem
+EnvironmentFile=/opt/olympchem/.env
+ExecStart=/usr/bin/node /opt/olympchem/server/index.mjs
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=olympchem
+
+[Install]
+WantedBy=multi-user.target

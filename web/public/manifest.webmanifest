@@ -1,0 +1,17 @@
+{
+  "name": "ОлимпХим — Олимпиадная химия",
+  "short_name": "ОлимпХим",
+  "description": "Мобильный тренажёр по олимпиадной химии ВсОШ, Всесиб и МОШ на базе 773 реальных задач.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#58CC02",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

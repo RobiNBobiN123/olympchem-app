@@ -1,0 +1,678 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Award,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  HelpCircle,
+  Pencil,
+  Play,
+  RotateCcw,
+  Star,
+  X,
+  Zap,
+} from "lucide-react";
+import { Lesson, LessonStep } from "../types";
+import { ChainExerciseView, evaluateChain } from "./ChainExerciseView";
+import { ChemRichText } from "./ChemRichText";
+import { MoleculeSvg } from "./MoleculeSvg";
+import { evaluateMultiPart, MultiPartExerciseView } from "./MultiPartExerciseView";
+import { TheoryBlocks } from "./TheoryBlocks";
+
+interface LessonModalProps {
+  lesson: Lesson;
+  initialCompletedSteps: number[];
+  previewMode?: boolean;
+  onCompleteStep: (lessonId: string, stepIndex: number) => void;
+  onCompleteAllSteps?: (lessonId: string, totalSteps: number) => void;
+  onClose: () => void;
+}
+
+interface StepAnswerState {
+  selectedOpt: number | null;
+  textInput: string;
+  compositeValues: Record<string, string | number>;
+  checked: boolean;
+  isCorrect: boolean;
+  revealed?: boolean;
+  scoreDetail?: string;
+}
+
+function StepIcon({ icon }: { icon: LessonStep["icon"] }) {
+  if (icon === "check") return <Check size={16} strokeWidth={3} />;
+  if (icon === "practice") return <Pencil size={15} strokeWidth={2.6} />;
+  if (icon === "boss") return <Star size={16} strokeWidth={2.6} />;
+  return <Play size={15} strokeWidth={2.6} fill="currentColor" />;
+}
+
+export function LessonModal({
+  lesson,
+  initialCompletedSteps,
+  previewMode = false,
+  onCompleteStep,
+  onCompleteAllSteps,
+  onClose,
+}: LessonModalProps) {
+  const totalSteps = lesson.steps.length;
+
+  const [stepIdx, setStepIdx] = useState<number>(() => {
+    if (previewMode || totalSteps === 0) return 0;
+    const doneSet = new Set(initialCompletedSteps);
+    // If module is 100% completed, start on Step 0 so user can review from the start
+    if (doneSet.size >= totalSteps) return 0;
+    const firstTodo = lesson.steps.findIndex((_, idx) => !doneSet.has(idx));
+    return firstTodo >= 0 ? firstTodo : 0;
+  });
+
+  const [answers, setAnswers] = useState<Record<number, StepAnswerState>>({});
+  const [hintOpen, setHintOpen] = useState<Record<number, boolean>>({});
+  const [bossSolOpen, setBossSolOpen] = useState(false);
+
+  const [testOutMode, setTestOutMode] = useState(false);
+  const [testOutPos, setTestOutPos] = useState(0);
+  const [testOutAnswers, setTestOutAnswers] = useState<Record<number, StepAnswerState>>({});
+  const [testOutPassed, setTestOutPassed] = useState(false);
+
+  const testOutIndices = useMemo(() => {
+    const exIndices: number[] = [];
+    lesson.steps.forEach((st, idx) => {
+      if (
+        st.stepType !== "theory" &&
+        (st.prompt || st.chain || (st.multiParts && st.multiParts.length > 0))
+      ) {
+        exIndices.push(idx);
+      }
+    });
+    if (exIndices.length <= 3) return exIndices;
+    return Array.from(
+      new Set([
+        exIndices[0],
+        exIndices[Math.floor(exIndices.length / 2)],
+        exIndices[exIndices.length - 1],
+      ])
+    ).sort((a, b) => a - b);
+  }, [lesson.steps]);
+
+  const feedbackRef = useRef<HTMLDivElement | null>(null);
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    modalBodyRef.current?.scrollTo({ top: 0, behavior: "auto" });
+  }, [stepIdx, testOutMode, testOutPos, testOutPassed]);
+
+  const activeRealIdx = testOutMode ? (testOutIndices[testOutPos] ?? 0) : stepIdx;
+  const activeStep = lesson.steps[activeRealIdx];
+  const completedSet = new Set(initialCompletedSteps);
+  const emptyAnswer: StepAnswerState = {
+    selectedOpt: null,
+    textInput: "",
+    compositeValues: {},
+    checked: false,
+    isCorrect: false,
+    revealed: false,
+  };
+  const currAnswer: StepAnswerState = testOutMode
+    ? testOutAnswers[testOutPos] ?? emptyAnswer
+    : answers[stepIdx] ?? emptyAnswer;
+  const showSolution = currAnswer.checked && (currAnswer.isCorrect || Boolean(currAnswer.revealed));
+
+  const setCurrAnswer = (patch: Partial<StepAnswerState>) => {
+    if (testOutMode) {
+      setTestOutAnswers((prev) => ({
+        ...prev,
+        [testOutPos]: { ...(prev[testOutPos] ?? emptyAnswer), ...patch },
+      }));
+    } else {
+      setAnswers((prev) => ({
+        ...prev,
+        [stepIdx]: { ...(prev[stepIdx] ?? emptyAnswer), ...patch },
+      }));
+    }
+  };
+
+  const isTheory = !testOutMode && activeStep?.stepType === "theory";
+  const exKind = activeStep?.exerciseKind ?? "choice";
+
+  const canCheck = (() => {
+    if (!activeStep || isTheory || currAnswer.checked) return false;
+    if (exKind === "choice") return currAnswer.selectedOpt !== null;
+    if (exKind === "organic_chain" || exKind === "inorganic_chain") {
+      if (!activeStep.chain) return false;
+      const ev = evaluateChain(activeStep.chain, currAnswer.compositeValues);
+      return ev.totalBlanks > 0 && ev.filledCount === ev.totalBlanks;
+    }
+    if (exKind === "multi_part") {
+      if (!activeStep.multiParts?.length) return false;
+      const ev = evaluateMultiPart(activeStep.multiParts, currAnswer.compositeValues);
+      return ev.total > 0 && ev.filledCount === ev.total;
+    }
+    return currAnswer.textInput.trim().length > 0;
+  })();
+
+  const handleCheck = () => {
+    if (!canCheck || !activeStep) return;
+    let isCorrect = false;
+    let scoreDetail: string | undefined;
+
+    if (exKind === "choice") {
+      isCorrect = currAnswer.selectedOpt === (activeStep.correctIndex ?? 0);
+    } else if (exKind === "numeric") {
+      const normalized = currAnswer.textInput.replace(",", ".").replace(/\s+/g, "");
+      const val = Number(normalized);
+      const target = Number(activeStep.numericAnswer ?? 0);
+      const tol = Math.max(Number(activeStep.tolerance ?? 0.05), Math.abs(target) * 0.025);
+      isCorrect = Number.isFinite(val) && Math.abs(val - target) <= tol;
+    } else if ((exKind === "organic_chain" || exKind === "inorganic_chain") && activeStep.chain) {
+      const ev = evaluateChain(activeStep.chain, currAnswer.compositeValues);
+      isCorrect = ev.allCorrect;
+      scoreDetail = `Верно звеньев: ${ev.correctCount} из ${ev.totalBlanks}`;
+    } else if (exKind === "multi_part" && activeStep.multiParts) {
+      const ev = evaluateMultiPart(activeStep.multiParts, currAnswer.compositeValues);
+      isCorrect = ev.allCorrect;
+      scoreDetail = `Верно пунктов: ${ev.correctCount} из ${ev.total}`;
+    } else {
+      const a = currAnswer.textInput.trim().toLowerCase().replace(/\s+/g, " ");
+      const b = (activeStep.textAnswer ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+      isCorrect = Boolean(b) && a === b;
+    }
+
+    setCurrAnswer({ checked: true, isCorrect, revealed: false, scoreDetail });
+    if (testOutMode) {
+      if (isCorrect && testOutPos === testOutIndices.length - 1) {
+        onCompleteAllSteps?.(lesson.id, totalSteps);
+        setTestOutPassed(true);
+      }
+    } else if (isCorrect && !previewMode) {
+      onCompleteStep(lesson.id, stepIdx);
+    }
+    requestAnimationFrame(() => {
+      feedbackRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
+
+  const startTestOut = () => {
+    setTestOutAnswers({});
+    setTestOutPos(0);
+    setTestOutPassed(false);
+    setTestOutMode(true);
+  };
+
+  const handleRetry = () => {
+    setCurrAnswer({
+      selectedOpt: null,
+      textInput: "",
+      compositeValues: {},
+      checked: false,
+      isCorrect: false,
+      revealed: false,
+      scoreDetail: undefined,
+    });
+  };
+
+  const handleNext = () => {
+    if (isTheory && !previewMode) {
+      onCompleteStep(lesson.id, stepIdx);
+    }
+    if (stepIdx < totalSteps - 1) {
+      setStepIdx((v) => v + 1);
+    } else {
+      onClose();
+    }
+  };
+
+  const handlePrev = () => {
+    if (stepIdx > 0) {
+      setStepIdx((v) => v - 1);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={lesson.title}>
+      <div className="sirius-topbar">
+        <button type="button" className="sirius-close-btn" onClick={onClose} aria-label="Закрыть модуль">
+          <X size={20} strokeWidth={2.75} />
+        </button>
+
+        {testOutMode ? (
+          <div className="testout-topbar" data-testid="testout-topbar">
+            <div className="testout-topbar-title">
+              <Zap size={15} />
+              <span>
+                Зачёт · {testOutPos + 1} / {testOutIndices.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="testout-exit-btn"
+              onClick={() => {
+                setTestOutMode(false);
+                setTestOutPassed(false);
+              }}
+            >
+              Обычный режим
+            </button>
+          </div>
+        ) : (
+          <nav className="sirius-ribbon" aria-label="Шаги модуля">
+            {lesson.steps.map((st, idx) => {
+              const isDone = completedSet.has(idx);
+              const isCurr = idx === stepIdx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  data-testid={`sirius-step-${idx}`}
+                  className={`sirius-tile ${isDone ? "is-done" : ""} ${isCurr ? "is-current" : ""}`}
+                  onClick={() => setStepIdx(idx)}
+                  title={`${idx + 1}. ${st.title}`}
+                  aria-label={`Шаг ${idx + 1}: ${st.title}${isDone ? " (пройдено)" : ""}`}
+                  aria-current={isCurr ? "step" : undefined}
+                >
+                  <StepIcon icon={st.icon} />
+                </button>
+              );
+            })}
+          </nav>
+        )}
+      </div>
+
+      <div className="modal-body" ref={modalBodyRef} data-testid="lesson-modal-body">
+        {testOutMode && testOutPassed ? (
+          <div className="testout-success-card" data-testid="testout-success-card">
+            <div className="testout-success-icon">
+              <Award size={36} />
+            </div>
+            <h2 className="lesson-h1" style={{ textAlign: "center", marginBottom: 6 }}>
+              Зачёт по теме сдан!
+            </h2>
+            <p className="prob-summary" style={{ textAlign: "center", marginBottom: 0 }}>
+              Все {testOutIndices.length} контрольные задачи решены с первой попытки. Модуль{" "}
+              <strong>«{lesson.title}»</strong> полностью закрыт на 100%!
+            </p>
+          </div>
+        ) : !activeStep ? (
+          <div className="editor-empty" style={{ marginTop: 24 }}>
+            В этом модуле пока нет шагов. Добавьте шаги в админ-панели.
+          </div>
+        ) : (
+          <>
+        <div className="step-kicker">
+          <span>
+            {testOutMode
+              ? `Зачёт · Вопрос ${testOutPos + 1} из ${testOutIndices.length}`
+              : `Модуль ${lesson.index} · Шаг ${stepIdx + 1} из ${totalSteps}`}
+          </span>
+          {!testOutMode &&
+            !previewMode &&
+            completedSet.size < totalSteps &&
+            testOutIndices.length >= 2 &&
+            onCompleteAllSteps && (
+              <button
+                type="button"
+                className="testout-btn"
+                data-testid="lesson-testout-btn"
+                onClick={startTestOut}
+              >
+                <Zap size={13} />
+                <span>Сдать зачёт</span>
+              </button>
+            )}
+          {previewMode ? (
+            <span className="step-done-badge">Предпросмотр</span>
+          ) : (
+            !testOutMode &&
+            completedSet.has(stepIdx) && <span className="step-done-badge">Пройдено</span>
+          )}
+        </div>
+
+        <h1 className="lesson-h1">
+          <ChemRichText text={activeStep.title} />
+        </h1>
+
+        {activeStep.sourceNote && (
+          <div className="boss-source-note">
+            <ChemRichText text={activeStep.sourceNote} />
+          </div>
+        )}
+
+        {activeStep.blocks && activeStep.blocks.length > 0 && (
+          <TheoryBlocks blocks={activeStep.blocks} />
+        )}
+
+        {activeStep.subquestions && activeStep.subquestions.length > 0 && (
+          <div className="subq-card">
+            <div className="subq-title">Вопросы задачи:</div>
+            <ol className="subq-list">
+              {activeStep.subquestions.map((q, qIdx) => (
+                <li key={qIdx}>
+                  <ChemRichText text={q} />
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        {!isTheory &&
+          (activeStep.prompt ||
+            activeStep.chain ||
+            (activeStep.multiParts && activeStep.multiParts.length > 0)) && (
+          <div className="exercise-box">
+            {activeStep.prompt && (
+              <p className="quiz-prompt">
+                <ChemRichText text={activeStep.prompt} />
+              </p>
+            )}
+
+            {activeStep.hint && (
+              <div className="hint-wrap">
+                <button
+                  type="button"
+                  className="hint-toggle"
+                  onClick={() =>
+                    setHintOpen((p) => ({ ...p, [activeRealIdx]: !p[activeRealIdx] }))
+                  }
+                >
+                  <HelpCircle size={15} />
+                  <span>{hintOpen[activeRealIdx] ? "Скрыть подсказку" : "Подсказка"}</span>
+                </button>
+                {hintOpen[activeRealIdx] && (
+                  <div className="hint-body">
+                    <ChemRichText text={activeStep.hint} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {exKind === "choice" && activeStep.options && (() => {
+              const hasSmilesGrid =
+                Array.isArray(activeStep.optionSmiles) &&
+                activeStep.optionSmiles.some((s) => Boolean(s));
+              return (
+                <div className={`quiz-options ${hasSmilesGrid ? "is-smiles-grid" : ""}`}>
+                  {activeStep.options.map((opt, idx) => {
+                    const smiles = activeStep.optionSmiles?.[idx];
+                    let cls = hasSmilesGrid ? "quiz-opt is-smile-card" : "quiz-opt";
+                    if (currAnswer.checked) {
+                      if (idx === activeStep.correctIndex && showSolution) cls += " is-correct";
+                      else if (idx === currAnswer.selectedOpt && !currAnswer.isCorrect) cls += " is-wrong";
+                    } else if (idx === currAnswer.selectedOpt) {
+                      cls += " is-selected";
+                    }
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={cls}
+                        disabled={currAnswer.checked}
+                        data-testid={`quiz-opt-${idx}`}
+                        onClick={() => setCurrAnswer({ selectedOpt: idx })}
+                      >
+                        {hasSmilesGrid ? (
+                          <div className="quiz-opt-smile-inner">
+                            {smiles && (
+                              <MoleculeSvg smiles={smiles} width={142} height={92} compact />
+                            )}
+                            <span className="quiz-opt-text">
+                              <ChemRichText text={opt} />
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="quiz-opt-inner">
+                            <span className="quiz-opt-text">
+                              <ChemRichText text={opt} />
+                            </span>
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
+            {(exKind === "organic_chain" || exKind === "inorganic_chain") && activeStep.chain && (
+              <ChainExerciseView
+                chain={activeStep.chain}
+                checked={currAnswer.checked}
+                showAnswers={showSolution}
+                values={currAnswer.compositeValues}
+                onChange={(compositeValues) => setCurrAnswer({ compositeValues })}
+              />
+            )}
+
+            {exKind === "multi_part" && activeStep.multiParts && (
+              <MultiPartExerciseView
+                parts={activeStep.multiParts}
+                checked={currAnswer.checked}
+                showAnswers={showSolution}
+                values={currAnswer.compositeValues}
+                onChange={(compositeValues) => setCurrAnswer({ compositeValues })}
+              />
+            )}
+
+            {(exKind === "numeric" || exKind === "short_text") && (
+              <div className="numeric-wrap">
+                <div className="numeric-input-row">
+                  <input
+                    type="text"
+                    inputMode={exKind === "numeric" ? "decimal" : "text"}
+                    className={`numeric-input ${
+                      currAnswer.checked ? (currAnswer.isCorrect ? "is-ok" : "is-err") : ""
+                    }`}
+                    data-testid="exercise-text-input"
+                    placeholder={exKind === "numeric" ? "Введите число…" : "Введите ответ…"}
+                    value={currAnswer.textInput}
+                    disabled={currAnswer.checked}
+                    onChange={(e) => setCurrAnswer({ textInput: e.target.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && canCheck) handleCheck();
+                    }}
+                  />
+                  {activeStep.unit && <span className="numeric-unit">{activeStep.unit}</span>}
+                </div>
+              </div>
+            )}
+
+            {currAnswer.checked && (
+              <div
+                ref={feedbackRef}
+                className={`quiz-feedback ${currAnswer.isCorrect ? "is-ok" : "is-err"}`}
+                data-testid="quiz-feedback"
+              >
+                <div className="quiz-feedback-head">
+                  <strong>
+                    {currAnswer.isCorrect ? (
+                      currAnswer.scoreDetail ? `Верно! (${currAnswer.scoreDetail})` : "Верно!"
+                    ) : !showSolution ? (
+                      currAnswer.scoreDetail
+                        ? `Не всё верно · ${currAnswer.scoreDetail}`
+                        : "Неверно — попробуй решить ещё раз"
+                    ) : exKind === "numeric" && activeStep.numericAnswer !== undefined ? (
+                      <>
+                        Правильный ответ:{" "}
+                        <span className="nowrap-ans">
+                          {activeStep.numericAnswer} {activeStep.unit || ""}
+                        </span>
+                      </>
+                    ) : exKind === "short_text" && activeStep.textAnswer ? (
+                      <>
+                        Правильный ответ:{" "}
+                        <span className="nowrap-ans">{activeStep.textAnswer}</span>
+                      </>
+                    ) : currAnswer.scoreDetail ? (
+                      `Правильный ответ и разбор · ${currAnswer.scoreDetail}`
+                    ) : (
+                      "Правильный ответ и разбор:"
+                    )}
+                  </strong>
+                </div>
+
+                {!currAnswer.isCorrect && (
+                  <div className="quiz-feedback-actions">
+                    {!testOutMode && (
+                      <button
+                        type="button"
+                        className="retry-pill"
+                        data-testid="retry-exercise-btn"
+                        onClick={handleRetry}
+                      >
+                        <RotateCcw size={13} />
+                        <span>Решить ещё раз</span>
+                      </button>
+                    )}
+                    {!currAnswer.revealed && (
+                      <button
+                        type="button"
+                        className="reveal-pill"
+                        data-testid="reveal-answer-btn"
+                        onClick={() => setCurrAnswer({ revealed: true })}
+                      >
+                        <Eye size={13} />
+                        <span>Показать правильный ответ</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {showSolution && activeStep.explanation && (
+                  <div style={{ marginTop: 8 }}>
+                    <ChemRichText text={activeStep.explanation} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeStep.solutionBlocks && activeStep.solutionBlocks.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <button
+                  type="button"
+                  className="accordion-btn"
+                  onClick={() => setBossSolOpen((v) => !v)}
+                >
+                  <span>Полное авторское решение</span>
+                  {bossSolOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                </button>
+                {bossSolOpen && (
+                  <div className="accordion-body">
+                    <TheoryBlocks blocks={activeStep.solutionBlocks} />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+          </>
+        )}
+      </div>
+
+      {testOutMode ? (
+        <div className="modal-footer modal-footer-dual">
+          {testOutPassed ? (
+            <button
+              type="button"
+              className="btn-3d btn-forward"
+              style={{ flex: 1 }}
+              data-testid="testout-finish-btn"
+              onClick={onClose}
+            >
+              Вернуться к пути
+            </button>
+          ) : !currAnswer.checked ? (
+            <>
+              <button
+                type="button"
+                className="btn-3d is-secondary btn-back"
+                onClick={() => setTestOutMode(false)}
+              >
+                <ArrowLeft size={18} />
+                <span>К уроку</span>
+              </button>
+              <button
+                type="button"
+                className="btn-3d btn-forward"
+                data-testid="quiz-check-btn"
+                disabled={!canCheck}
+                onClick={handleCheck}
+              >
+                Проверить
+              </button>
+            </>
+          ) : !currAnswer.isCorrect ? (
+            <>
+              <button
+                type="button"
+                className="btn-3d is-secondary btn-back"
+                onClick={() => {
+                  setTestOutMode(false);
+                  setStepIdx(0);
+                }}
+              >
+                К теории
+              </button>
+              <button
+                type="button"
+                className="btn-3d btn-forward"
+                onClick={startTestOut}
+              >
+                Зачёт заново
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn-3d btn-forward"
+              style={{ flex: 1 }}
+              data-testid="testout-next-btn"
+              onClick={() => setTestOutPos((p) => Math.min(testOutIndices.length - 1, p + 1))}
+            >
+              <span>Следующий вопрос</span>
+              <ArrowRight size={18} />
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="modal-footer modal-footer-dual">
+          <button
+            type="button"
+            className="btn-3d is-secondary btn-back"
+            data-testid="lesson-prev-btn"
+            disabled={stepIdx === 0 || !activeStep}
+            onClick={handlePrev}
+          >
+            <ArrowLeft size={18} />
+            <span>Назад</span>
+          </button>
+
+          {!activeStep ? (
+            <button type="button" className="btn-3d btn-forward" onClick={onClose}>
+              Закрыть
+            </button>
+          ) : !isTheory && !currAnswer.checked ? (
+            <button
+              type="button"
+              className="btn-3d btn-forward"
+              data-testid="quiz-check-btn"
+              disabled={!canCheck}
+              onClick={handleCheck}
+            >
+              Проверить
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-3d btn-forward"
+              data-testid="lesson-next-btn"
+              onClick={handleNext}
+            >
+              <span>{stepIdx < totalSteps - 1 ? "Далее" : "Завершить модуль"}</span>
+              {stepIdx < totalSteps - 1 && <ArrowRight size={18} />}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
