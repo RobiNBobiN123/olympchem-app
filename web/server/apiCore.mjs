@@ -26,7 +26,7 @@ export const ROOT_ADMIN_KEY = (process.env.ROOT_ADMIN_KEY || "KELIF-ROOT-2026-CH
   .toUpperCase();
 
 const KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const MAX_BODY_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_BODY_BYTES = 20 * 1024 * 1024; // 20 MB
 const RATE_LIMIT_HOURLY = Math.max(1, Number(process.env.RATE_LIMIT_HOURLY || 45));
 const RATE_LIMIT_DAILY = Math.max(1, Number(process.env.RATE_LIMIT_DAILY || 140));
 const ONLINE_TTL_MS = 2 * 60 * 1000; // 2 minutes
@@ -1708,6 +1708,83 @@ export function createApiMiddleware() {
 
         const info = reloadContentCaches();
         sendJson(req, res, 200, { ok: true, ...info });
+        return;
+      }
+
+      if (pathname === "/api/admin/upload-content" && method === "POST") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const target = (url.searchParams.get("target") || "").trim();
+        const body = await readJsonBody(req);
+
+        if (target === "curriculum") {
+          if (!body || !Array.isArray(body.tracks) || body.tracks.length === 0) {
+            sendJson(req, res, 400, { ok: false, error: "Некорректный curriculum.json (нет tracks)" });
+            return;
+          }
+          ensureDir(DATA_STORE_DIR);
+          ensureDir(SERVER_DATA_DIR);
+          if (!fs.existsSync(BACKUP_FILE) && fs.existsSync(CURRICULUM_FILE)) {
+            fs.copyFileSync(CURRICULUM_FILE, BACKUP_FILE);
+          }
+          writeFileAtomic(CURRICULUM_FILE, JSON.stringify(body));
+          const info = reloadContentCaches();
+          sendJson(req, res, 200, { ok: true, target, ...info });
+          return;
+        }
+
+        if (target === "real_problems") {
+          if (!body || !Array.isArray(body.problems) || body.problems.length === 0) {
+            sendJson(req, res, 400, { ok: false, error: "Некорректный real_problems.json (нет problems)" });
+            return;
+          }
+          ensureDir(SERVER_DATA_DIR);
+          writeFileAtomic(REAL_PROBLEMS_FILE, JSON.stringify(body));
+          const info = reloadContentCaches();
+          sendJson(req, res, 200, { ok: true, target, ...info });
+          return;
+        }
+
+        sendJson(req, res, 400, { ok: false, error: "Укажите target=curriculum или target=real_problems" });
+        return;
+      }
+
+      if (pathname === "/api/admin/media-list" && method === "GET") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        ensureDir(REAL_MEDIA_DIR);
+        const files = fs
+          .readdirSync(REAL_MEDIA_DIR)
+          .filter((f) => /^[a-zA-Z0-9._-]+\.(webp|png|jpg|jpeg|svg)$/.test(f));
+        sendJson(req, res, 200, { ok: true, count: files.length, files });
+        return;
+      }
+
+      if (pathname === "/api/admin/upload-media-batch" && method === "POST") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const body = await readJsonBody(req);
+        if (!body || !Array.isArray(body.files) || body.files.length > 60) {
+          sendJson(req, res, 400, { ok: false, error: "Ожидается массив files (до 60 файлов за батч)" });
+          return;
+        }
+
+        ensureDir(REAL_MEDIA_DIR);
+        const mediaRoot = path.resolve(REAL_MEDIA_DIR);
+        let saved = 0;
+        for (const item of body.files) {
+          if (!item || typeof item.name !== "string" || typeof item.base64 !== "string") continue;
+          const safeName = item.name.trim();
+          if (!/^[a-zA-Z0-9._-]+\.(webp|png|jpg|jpeg|svg)$/.test(safeName)) continue;
+          const dest = path.resolve(mediaRoot, safeName);
+          if (!dest.startsWith(mediaRoot + path.sep)) continue;
+          fs.writeFileSync(dest, Buffer.from(item.base64, "base64"));
+          saved++;
+        }
+        sendJson(req, res, 200, { ok: true, saved });
         return;
       }
 
