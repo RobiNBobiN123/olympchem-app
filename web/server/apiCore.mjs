@@ -186,6 +186,9 @@ function isQuickProblemAllowedServer(pb, access) {
   ) {
     return true;
   }
+  if (tr === "vsosh_ze" && access.allowedTracks.includes("perechnevye_ze")) {
+    return true;
+  }
   return false;
 }
 
@@ -1199,6 +1202,8 @@ export function createApiMiddleware() {
                 difficulty: pb.difficulty,
                 title: pb.title,
                 tags: pb.tags,
+                stageCount: pb.stageCount ?? pb.step?.chain?.arrows?.length,
+                namedReactions: pb.namedReactions,
                 exerciseKind: pb.step?.exerciseKind || "choice",
               }))
           : [];

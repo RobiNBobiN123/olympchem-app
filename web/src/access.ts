@@ -189,6 +189,9 @@ export function isQuickProblemAllowed(
   ) {
     return true;
   }
+  if (tr === "vsosh_ze" && access.allowedTracks.includes("perechnevye_ze")) {
+    return true;
+  }
   return false;
 }
 

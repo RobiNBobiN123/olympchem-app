@@ -37,12 +37,16 @@ import {
   SectionId,
 } from "../types";
 import {
+  CHAIN_LEVEL_CHIPS,
+  ChainLevelFilter,
   getGroupLabel,
   getOlympiadLabel,
   getSectionLabel,
   getTourLabel,
+  getTrackShortLabel,
   INORGANIC_GROUPS,
   OLYMPIAD_CHIPS,
+  QuickSectionFilter,
   SECTION_CHIPS_QUICK,
   SECTION_CHIPS_REAL,
 } from "./bankMeta";
@@ -125,7 +129,9 @@ export function ProblemBank({
   }, [mode, access.bankQuick, access.bankReal]);
 
   // Quick mode filters & sort
-  const [section, setSection] = useState<SectionId | "all">("all");
+  const [section, setSection] = useState<QuickSectionFilter>("all");
+  const [chainLevel, setChainLevel] = useState<ChainLevelFilter>("all");
+  const [chainLength, setChainLength] = useState<"all" | "4_5" | "6_7">("all");
   const [group, setGroup] = useState<InorganicGroup | "all">("all");
   const [grade, setGrade] = useState<GradeLevel>("all");
   const [diffBand, setDiffBand] = useState<"all" | "easy" | "mid" | "hard">("all");
@@ -259,8 +265,31 @@ export function ProblemBank({
 
   // Filtered & sorted Quick problems
   const filteredQuick = useMemo(() => {
+    const getChainStages = (pb: BankProblem): number => {
+      if (typeof pb.stageCount === "number" && pb.stageCount > 0) return pb.stageCount;
+      const fromStep = pb.step?.chain?.arrows?.length;
+      if (typeof fromStep === "number" && fromStep > 0) return fromStep;
+      for (const t of pb.tags || []) {
+        const m = /(\d+)\s*стад/i.exec(t);
+        if (m) return Number(m[1]);
+      }
+      return 0;
+    };
+
     const base = accessibleQuickProblems.filter((pb) => {
-      if (section !== "all" && pb.section !== section) return false;
+      const kind = pb.exerciseKind ?? pb.step?.exerciseKind;
+      if (section === "organic_chains") {
+        if (kind !== "organic_chain") return false;
+        const tr = pb.trackId ?? "vsosh_re";
+        if (chainLevel !== "all" && tr !== chainLevel) return false;
+        if (chainLength !== "all") {
+          const st = getChainStages(pb);
+          if (chainLength === "4_5" && (st < 4 || st > 5)) return false;
+          if (chainLength === "6_7" && st < 6) return false;
+        }
+      } else if (section !== "all" && pb.section !== section) {
+        return false;
+      }
       if (section === "inorganic" && group !== "all" && pb.inorganicGroup !== group) {
         return false;
       }
@@ -299,7 +328,18 @@ export function ProblemBank({
       }
       return 0;
     });
-  }, [accessibleQuickProblems, section, group, grade, diffBand, statusFilter, solvedSet, quickSort]);
+  }, [
+    accessibleQuickProblems,
+    section,
+    chainLevel,
+    chainLength,
+    group,
+    grade,
+    diffBand,
+    statusFilter,
+    solvedSet,
+    quickSort,
+  ]);
 
   const accessibleRealProblems = useMemo(() => {
     if (!realData || !access.bankReal) return [];
@@ -414,6 +454,8 @@ export function ProblemBank({
 
   const hasQuickActiveFilters =
     section !== "all" ||
+    chainLevel !== "all" ||
+    chainLength !== "all" ||
     group !== "all" ||
     grade !== "all" ||
     diffBand !== "all" ||
@@ -422,6 +464,8 @@ export function ProblemBank({
 
   const resetQuickFilters = () => {
     setSection("all");
+    setChainLevel("all");
+    setChainLength("all");
     setGroup("all");
     setGrade("all");
     setDiffBand("all");
@@ -543,6 +587,8 @@ export function ProblemBank({
                 className={`filter-pill ${section === ch.id ? "is-active" : ""}`}
                 onClick={() => {
                   setSection(ch.id);
+                  setChainLevel("all");
+                  setChainLength("all");
                   setGroup("all");
                   setGrade("all");
                 }}
@@ -551,6 +597,47 @@ export function ProblemBank({
               </button>
             ))}
           </div>
+
+          {section === "organic_chains" && (
+            <div className="bank-subfilter-box" data-testid="bank-organic-chains-filters">
+              <div className="bank-subfilter-title">
+                <GitBranch size={13} />
+                <span>Уровень и длина органической цепочки:</span>
+              </div>
+              <div className="bank-chips-wrap" style={{ marginBottom: 8 }}>
+                {CHAIN_LEVEL_CHIPS.map((lv) => (
+                  <button
+                    key={lv.id}
+                    type="button"
+                    data-testid={`bank-chain-lvl-${lv.id}`}
+                    className={`mini-chip-btn ${chainLevel === lv.id ? "is-selected" : ""}`}
+                    onClick={() => setChainLevel(lv.id)}
+                  >
+                    {lv.label}
+                  </button>
+                ))}
+              </div>
+              <div className="bank-chips-wrap">
+                {(
+                  [
+                    { id: "all", label: "Любая длина" },
+                    { id: "4_5", label: "4–5 стадий" },
+                    { id: "6_7", label: "6–7 стадий" },
+                  ] as const
+                ).map((ln) => (
+                  <button
+                    key={ln.id}
+                    type="button"
+                    data-testid={`bank-chain-len-${ln.id}`}
+                    className={`mini-chip-btn ${chainLength === ln.id ? "is-selected" : ""}`}
+                    onClick={() => setChainLength(ln.id)}
+                  >
+                    {ln.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {section === "inorganic" && (
             <div className="bank-subfilter-box" data-testid="bank-inorganic-groups">
@@ -679,6 +766,11 @@ export function ProblemBank({
                 const done = solvedSet.has(pb.id);
                 const badge = exerciseBadge(pb.exerciseKind ?? pb.step?.exerciseKind);
                 const grp = getGroupLabel(pb.inorganicGroup);
+                const trackBadge =
+                  (pb.exerciseKind ?? pb.step?.exerciseKind) === "organic_chain"
+                    ? getTrackShortLabel(pb.trackId)
+                    : null;
+                const stageNum = pb.stageCount ?? pb.step?.chain?.arrows?.length;
                 const isLoadingItem = loadingQuickId === pb.id;
                 return (
                   <button
@@ -692,6 +784,10 @@ export function ProblemBank({
                     <div className="bank-card-top">
                       <div className="bank-card-badges">
                         <span className="trap-source">{getSectionLabel(pb.section)}</span>
+                        {trackBadge && <span className="bank-grp-pill">{trackBadge}</span>}
+                        {typeof stageNum === "number" && stageNum > 0 && (
+                          <span className="bank-grade-pill">{stageNum} стадий</span>
+                        )}
                         {grp && <span className="bank-grp-pill">{grp}</span>}
                         {pb.gradeLevel && pb.gradeLevel !== "all" && (
                           <span className="bank-grade-pill">{pb.gradeLevel} кл</span>

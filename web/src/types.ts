@@ -265,6 +265,8 @@ export interface BankProblem {
   difficulty: number;
   title: string;
   tags?: string[];
+  stageCount?: number;
+  namedReactions?: string[];
   exerciseKind?: LessonStep["exerciseKind"];
   step?: LessonStep;
 }

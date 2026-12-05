@@ -23,7 +23,7 @@ const TRACK_META = [
       inorganic: 10,
       analytical: 7,
       physical: 4,
-      organic: 8,
+      organic: 15,
       biochem_polymers: 0,
     },
   },
@@ -36,7 +36,7 @@ const TRACK_META = [
       general: 4,
       inorganic: 22,
       physical: 9,
-      organic: 10,
+      organic: 16,
       analytical: 6,
       biochem_polymers: 2,
     },
@@ -50,7 +50,7 @@ const TRACK_META = [
       general: 0,
       inorganic: 4,
       physical: 4,
-      organic: 4,
+      organic: 10,
       analytical: 4,
       biochem_polymers: 4,
     },
@@ -343,11 +343,39 @@ function main() {
   if (fs.existsSync(BANK_PATH)) {
     const rawBank = JSON.parse(fs.readFileSync(BANK_PATH, "utf-8"));
     if (Array.isArray(rawBank)) {
-      problemBank = rawBank.map((pb) => ({
-        ...pb,
-        title: sanitizeRichText(pb.title, pb.id),
-        step: sanitizeStep(pb.step, `bank:${pb.id}`),
-      }));
+      problemBank = rawBank
+        .filter((pb) => (pb.exerciseKind ?? pb.step?.exerciseKind) !== "organic_chain")
+        .map((pb) => ({
+          ...pb,
+          title: sanitizeRichText(pb.title, pb.id),
+          step: sanitizeStep(pb.step, `bank:${pb.id}`),
+        }));
+    }
+  }
+  const chainBankFiles = [
+    "_organic_chains_zm.json",
+    "_organic_chains_re_1.json",
+    "_organic_chains_re_2.json",
+    "_organic_chains_ze_1.json",
+    "_organic_chains_ze_2.json",
+  ];
+  for (const cf of chainBankFiles) {
+    const cfPath = path.join(MODULES_DIR, cf);
+    if (!fs.existsSync(cfPath)) {
+      throw new Error(`Missing organic chains bank file: ${cfPath}`);
+    }
+    const rawChains = JSON.parse(fs.readFileSync(cfPath, "utf-8"));
+    if (Array.isArray(rawChains)) {
+      for (const pb of rawChains) {
+        const cleanStep = sanitizeStep(pb.step, `bank:${pb.id}`);
+        const arrowCount = cleanStep?.chain?.arrows?.length ?? pb.stageCount ?? 0;
+        problemBank.push({
+          ...pb,
+          stageCount: arrowCount,
+          title: sanitizeRichText(pb.title, pb.id),
+          step: cleanStep,
+        });
+      }
     }
   }
 
