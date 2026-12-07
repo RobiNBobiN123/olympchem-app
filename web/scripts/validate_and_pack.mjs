@@ -34,7 +34,7 @@ const TRACK_META = [
     subtitle: "От муниципального этапа к победе на регионе (9–11 кл)",
     modules: {
       general: 4,
-      inorganic: 22,
+      inorganic: 27,
       physical: 9,
       organic: 16,
       analytical: 6,
@@ -48,7 +48,7 @@ const TRACK_META = [
     subtitle: "Заклютельный этап и туры по выбору",
     modules: {
       general: 0,
-      inorganic: 4,
+      inorganic: 6,
       physical: 4,
       organic: 10,
       analytical: 4,
