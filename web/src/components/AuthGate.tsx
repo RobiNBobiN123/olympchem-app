@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { FlaskConical, KeyRound, Server, ShieldCheck, Wifi } from "lucide-react";
 import { checkServerMode, getApiBaseUrl, loginWithKey, setApiBaseUrl } from "../api";
+import { getTelegramDisplayName, getTelegramPlatform, isTelegramMiniApp } from "../telegram";
 import { AuthSession } from "../types";
 
 interface AuthGateProps {
@@ -21,12 +22,24 @@ export function AuthGate({ onSuccess }: AuthGateProps) {
   const isNativeApk = Boolean(
     (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
   );
+  const inTelegram = isTelegramMiniApp();
+  const tgPlatform = inTelegram ? getTelegramPlatform() : null;
+  const tgPlatformLabel =
+    tgPlatform === "ios"
+      ? "iPhone"
+      : tgPlatform === "android"
+      ? "Android"
+      : tgPlatform === "macos"
+      ? "macOS"
+      : tgPlatform === "tdesktop"
+      ? "Desktop"
+      : "";
 
   const initialServer = getApiBaseUrl();
   const [code, setCode] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(() => (inTelegram ? getTelegramDisplayName() : ""));
   const [serverUrl, setServerUrl] = useState(initialServer);
-  const [serverPanelOpen, setServerPanelOpen] = useState(isNativeApk && !initialServer);
+  const [serverPanelOpen, setServerPanelOpen] = useState(isNativeApk && !initialServer && !inTelegram);
   const [pingStatus, setPingStatus] = useState<"idle" | "checking" | "ok" | "fail">("idle");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,21 +143,23 @@ export function AuthGate({ onSuccess }: AuthGateProps) {
             />
           </label>
 
-          <button
-            type="button"
-            className="auth-server-toggle"
-            data-testid="auth-server-toggle"
-            onClick={() => setServerPanelOpen((v) => !v)}
-          >
-            <Server size={14} />
-            <span>
-              {activeHostLabel
-                ? `Сервер: ${activeHostLabel}`
-                : "Настроить адрес сервера (VPS)"}
-            </span>
-          </button>
+          {!inTelegram && (
+            <button
+              type="button"
+              className="auth-server-toggle"
+              data-testid="auth-server-toggle"
+              onClick={() => setServerPanelOpen((v) => !v)}
+            >
+              <Server size={14} />
+              <span>
+                {activeHostLabel
+                  ? `Сервер: ${activeHostLabel}`
+                  : "Настроить адрес сервера (VPS)"}
+              </span>
+            </button>
+          )}
 
-          {serverPanelOpen && (
+          {!inTelegram && serverPanelOpen && (
             <div className="auth-server-box" data-testid="auth-server-box">
               <label className="auth-field">
                 <span className="auth-label">Адрес VPS сервера</span>
@@ -203,7 +218,11 @@ export function AuthGate({ onSuccess }: AuthGateProps) {
 
         <div className="auth-footnote">
           <ShieldCheck size={15} />
-          <span>Ключ ученика или администратора определяет доступные разделы</span>
+          <span>
+            {inTelegram
+              ? `Telegram Mini App${tgPlatformLabel ? ` · ${tgPlatformLabel}` : ""} · вход по ключу доступа`
+              : "Ключ ученика или администратора определяет доступные разделы"}
+          </span>
         </div>
       </div>
     </div>

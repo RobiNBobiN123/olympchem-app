@@ -1,5 +1,6 @@
 import { FULL_ACCESS_CONFIG, isAccessExpired, SUBSCRIPTION_PRESETS } from "./access";
 import { getOrCreateDeviceId } from "./storage";
+import { getTelegramDeviceLabel } from "./telegram";
 import {
   AccessKeyRecord,
   AuthSession,
@@ -77,6 +78,8 @@ export function resolveApiUrl(pathOrUrl: string): string {
 
 export function detectDeviceLabel(): string {
   if (typeof window === "undefined") return "Web";
+  const tgLabel = getTelegramDeviceLabel();
+  if (tgLabel) return tgLabel;
   const cap = (window as unknown as {
     Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
   }).Capacitor;

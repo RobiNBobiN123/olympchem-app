@@ -27,9 +27,18 @@ import {
   loadProgressState,
   loadSession,
   resetProgressState,
+  restoreSessionFromTelegramCloud,
   saveProgressState,
   saveSession,
 } from "./storage";
+import {
+  initTelegramMiniApp,
+  isTelegramMiniApp,
+  setTelegramClosingConfirmation,
+  setTelegramHeaderColor,
+  syncTelegramBackButton,
+  tgHapticImpact,
+} from "./telegram";
 import {
   AuthSession,
   BankProblem,
@@ -520,6 +529,49 @@ export function App() {
     setActiveTab("path");
   };
 
+  const switchTab = (tab: TabId) => {
+    if (tab !== activeTab) {
+      tgHapticImpact("light");
+    }
+    setActiveTab(tab);
+  };
+
+  useEffect(() => initTelegramMiniApp(), []);
+
+  useEffect(() => {
+    if (session || !isTelegramMiniApp()) return;
+    let alive = true;
+    void restoreSessionFromTelegramCloud().then((restored) => {
+      if (!alive || !restored) return;
+      setSession(restored);
+      setState(loadProgressState(restored.code));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [session]);
+
+  const isModalOpen = Boolean(previewLesson || activeBankProblem || activeLesson);
+
+  useEffect(() => {
+    setTelegramHeaderColor(isModalOpen ? "#2C1259" : "#FFFFFF");
+    setTelegramClosingConfirmation(isModalOpen);
+  }, [isModalOpen]);
+
+  useEffect(() => {
+    if (sheetOpen) {
+      return syncTelegramBackButton(true, () => setSheetOpen(false));
+    }
+    if (isModalOpen) {
+      return syncTelegramBackButton(true, () => {
+        setPreviewLesson(null);
+        setActiveBankProblem(null);
+        setActiveLesson(null);
+      });
+    }
+    return syncTelegramBackButton(false, () => {});
+  }, [sheetOpen, isModalOpen]);
+
   const handleUpdateCurriculum = (next: CurriculumDataset) => {
     setAdminCurriculum(next);
     setHasUnsavedChanges(true);
@@ -752,7 +804,7 @@ export function App() {
             type="button"
             className={`nav-item ${activeTab === "path" ? "is-active" : ""}`}
             data-testid="nav-path"
-            onClick={() => setActiveTab("path")}
+            onClick={() => switchTab("path")}
           >
             <Route size={19} strokeWidth={2.4} />
             <span>Путь</span>
@@ -762,7 +814,7 @@ export function App() {
             type="button"
             className={`nav-item ${activeTab === "bank" ? "is-active" : ""}`}
             data-testid="nav-bank"
-            onClick={() => setActiveTab("bank")}
+            onClick={() => switchTab("bank")}
           >
             <Library size={19} strokeWidth={2.4} />
             <span>Банк</span>
@@ -772,7 +824,7 @@ export function App() {
             type="button"
             className={`nav-item ${activeTab === "traps" ? "is-active" : ""}`}
             data-testid="nav-traps"
-            onClick={() => setActiveTab("traps")}
+            onClick={() => switchTab("traps")}
           >
             <AlertTriangle size={19} strokeWidth={2.4} />
             <span>Ловушки</span>
@@ -782,7 +834,7 @@ export function App() {
             type="button"
             className={`nav-item ${activeTab === "progress" ? "is-active" : ""}`}
             data-testid="nav-progress"
-            onClick={() => setActiveTab("progress")}
+            onClick={() => switchTab("progress")}
           >
             <Award size={19} strokeWidth={2.4} />
             <span>Прогресс</span>
@@ -793,7 +845,7 @@ export function App() {
               type="button"
               className={`nav-item ${activeTab === "admin" ? "is-active" : ""}`}
               data-testid="nav-admin"
-              onClick={() => setActiveTab("admin")}
+              onClick={() => switchTab("admin")}
             >
               <Shield size={19} strokeWidth={2.4} />
               <span>Админ</span>

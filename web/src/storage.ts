@@ -1,3 +1,9 @@
+import {
+  getTelegramDeterministicDeviceId,
+  tgCloudGet,
+  tgCloudRemove,
+  tgCloudSet,
+} from "./telegram";
 import { AuthSession, SectionId, UserProgressState } from "./types";
 
 const DEVICE_ID_KEY = "olympchem_device_id_v1";
@@ -8,6 +14,15 @@ function progressStorageKey(userKey?: string): string {
 }
 
 export function getOrCreateDeviceId(): string {
+  const tgDevId = getTelegramDeterministicDeviceId();
+  if (tgDevId) {
+    try {
+      localStorage.setItem(DEVICE_ID_KEY, tgDevId);
+    } catch {
+      // Ignore storage quota errors
+    }
+    return tgDevId;
+  }
   try {
     const existing = localStorage.getItem(DEVICE_ID_KEY);
     if (existing) return existing;
@@ -49,6 +64,40 @@ export function saveSession(session: AuthSession | null): void {
     }
   } catch {
     // Ignore storage quota errors
+  }
+
+  if (!session) {
+    tgCloudRemove(SESSION_KEY);
+  } else {
+    try {
+      tgCloudSet(SESSION_KEY, JSON.stringify(session));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function restoreSessionFromTelegramCloud(): Promise<AuthSession | null> {
+  const raw = await tgCloudGet(SESSION_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<AuthSession>;
+    if (!parsed || typeof parsed.code !== "string" || !parsed.role) return null;
+    const restored: AuthSession = {
+      code: parsed.code,
+      role: parsed.role,
+      label: typeof parsed.label === "string" ? parsed.label : "",
+      displayName: typeof parsed.displayName === "string" ? parsed.displayName : "Участник",
+      access: parsed.access,
+    };
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(restored));
+    } catch {
+      // Ignore storage quota errors
+    }
+    return restored;
+  } catch {
+    return null;
   }
 }
 

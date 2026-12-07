@@ -15,6 +15,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { tgHapticNotification } from "../telegram";
 import { Lesson, LessonStep } from "../types";
 import { ChainExerciseView, evaluateChain } from "./ChainExerciseView";
 import { ChemRichText } from "./ChemRichText";
@@ -180,6 +181,7 @@ export function LessonModal({
     }
 
     setCurrAnswer({ checked: true, isCorrect, revealed: false, scoreDetail });
+    tgHapticNotification(isCorrect ? "success" : "error");
     if (testOutMode) {
       if (isCorrect && testOutPos === testOutIndices.length - 1) {
         onCompleteAllSteps?.(lesson.id, totalSteps);
