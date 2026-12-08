@@ -20,6 +20,7 @@ import { LessonModal } from "./components/LessonModal";
 import { ProblemBank } from "./components/ProblemBank";
 import { ProgressView } from "./components/ProgressView";
 import { SectionHeader } from "./components/SectionHeader";
+import { SupportChatWidget } from "./components/SupportChatWidget";
 import { TrackSheet } from "./components/TrackSheet";
 import { TrapsDeck } from "./components/TrapsDeck";
 import { WindingPath } from "./components/WindingPath";
@@ -86,6 +87,8 @@ export function App() {
   const [savingCourse, setSavingCourse] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [unreadUserChats, setUnreadUserChats] = useState(0);
+  const [unreadAdminChats, setUnreadAdminChats] = useState(0);
 
   const scrollHostRef = useRef<HTMLElement | null>(null);
 
@@ -103,6 +106,8 @@ export function App() {
     setActiveBankProblem(null);
     setPreviewLesson(null);
     setContentNotice(null);
+    setUnreadUserChats(0);
+    setUnreadAdminChats(0);
     setActiveTab("path");
   }, []);
 
@@ -313,6 +318,12 @@ export function App() {
       handleLogout();
       return;
     }
+    if (typeof res.unreadUserChats === "number") {
+      setUnreadUserChats(res.unreadUserChats);
+    }
+    if (typeof res.unreadAdminChats === "number") {
+      setUnreadAdminChats(res.unreadAdminChats);
+    }
     if (res.curriculumVersion && snap.catalogVersion && res.curriculumVersion !== snap.catalogVersion) {
       clearContentCache();
       clearRealCatalogCache();
@@ -386,6 +397,8 @@ export function App() {
     setActiveBankProblem(null);
     setPreviewLesson(null);
     setContentNotice(null);
+    setUnreadUserChats(0);
+    setUnreadAdminChats(0);
     saveSession(nextSession);
     setSession(nextSession);
     setState(loadProgressState(nextSession.code));
@@ -770,6 +783,8 @@ export function App() {
                 saving={savingCourse}
                 saveError={saveError}
                 lastSavedAt={lastSavedAt}
+                unreadAdminChats={unreadAdminChats}
+                onUnreadAdminChatsChange={setUnreadAdminChats}
                 onUpdateCurriculum={handleUpdateCurriculum}
                 onSaveCourse={handleSaveCourse}
                 onPreviewLesson={(les) => setPreviewLesson(les)}
@@ -849,6 +864,11 @@ export function App() {
             >
               <Shield size={19} strokeWidth={2.4} />
               <span>Админ</span>
+              {unreadAdminChats > 0 && (
+                <span className="nav-badge" data-testid="nav-admin-badge">
+                  {unreadAdminChats > 99 ? "99+" : unreadAdminChats}
+                </span>
+              )}
             </button>
           )}
         </nav>
@@ -884,6 +904,16 @@ export function App() {
             onSelectTrack={handleSelectTrack}
             onSelectSection={handleSelectSection}
             onClose={() => setSheetOpen(false)}
+          />
+        )}
+
+        {!isAdmin && (
+          <SupportChatWidget
+            session={session}
+            contextLabel={currentActivity}
+            unreadCount={unreadUserChats}
+            insideModal={isModalOpen}
+            onUnreadChange={setUnreadUserChats}
           />
         )}
       </div>

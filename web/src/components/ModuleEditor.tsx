@@ -23,9 +23,33 @@ import {
   LessonStep,
   MultiPartItem,
 } from "../types";
-import { BlockEditor } from "./BlockEditor";
+import { BlockEditor, FriendlyChemInput, FriendlyChemTextarea } from "./BlockEditor";
+import { ChemRichText } from "./ChemRichText";
 import { ChemSymbolPalette } from "./ChemSymbolPalette";
 import { INORGANIC_GROUPS } from "./ProblemBank";
+
+interface SimpleQuickBtn {
+  label: string;
+  value: string;
+  title?: string;
+  cursorOffset?: number;
+}
+
+const SIMPLE_QUICK_BUTTONS: SimpleQuickBtn[] = [
+  { label: "→", value: " → ", title: "Стрелка реакции" },
+  { label: "⇄", value: " ⇄ ", title: "Обратимая реакция" },
+  { label: "→[t]", value: " →[t] ", title: "Стрелка с условием (нагревание)", cursorOffset: -2 },
+  { label: "↓ (осадок)", value: "↓", title: "Выпадение осадка" },
+  { label: "↑ (газ)", value: "↑", title: "Выделение газа" },
+  { label: "· (гидрат)", value: "·", title: "Точка кристаллогидрата" },
+  { label: "°C", value: " °C", title: "Градусы Цельсия" },
+  { label: "**жирный**", value: "****", cursorOffset: -2, title: "Выделение жирным" },
+  { label: "²⁺", value: "²⁺", title: "Заряд 2+" },
+  { label: "³⁺", value: "³⁺", title: "Заряд 3+" },
+  { label: "⁺", value: "⁺", title: "Заряд +" },
+  { label: "⁻", value: "⁻", title: "Заряд -" },
+  { label: "²⁻", value: "²⁻", title: "Заряд 2-" },
+];
 
 interface ModuleEditorProps {
   lesson: Lesson;
@@ -160,8 +184,55 @@ export function ModuleEditor({
   const [insertMode, setInsertMode] = useState<"end" | "after" | "before">("after");
   const [metaOpen, setMetaOpen] = useState(false);
   const [solutionOpen, setSolutionOpen] = useState(false);
+  const [simpleMode, setSimpleMode] = useState(true);
+  const [toolbarToast, setToolbarToast] = useState<string | null>(null);
 
   const activeFieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+
+  const flashToolbarToast = (msg: string) => {
+    setToolbarToast(msg);
+    window.setTimeout(() => {
+      setToolbarToast((curr) => (curr === msg ? null : curr));
+    }, 1600);
+  };
+
+  const handleSimpleInsert = (btn: SimpleQuickBtn) => {
+    const el = activeFieldRef.current;
+    if (el && el.isConnected && !el.disabled && !el.readOnly) {
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? el.value.length;
+      const nextVal = el.value.slice(0, start) + btn.value + el.value.slice(end);
+
+      const proto =
+        el instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (nativeSetter) {
+        nativeSetter.call(el, nextVal);
+      } else {
+        el.value = nextVal;
+      }
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+
+      const cursorPos = Math.max(0, start + btn.value.length + (btn.cursorOffset ?? 0));
+      requestAnimationFrame(() => {
+        try {
+          el.focus();
+          el.setSelectionRange(cursorPos, cursorPos);
+        } catch {
+          // ignore input types without setSelectionRange
+        }
+      });
+      flashToolbarToast(`Вставлено: ${btn.label}`);
+      return;
+    }
+
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      navigator.clipboard.writeText(btn.value).catch(() => undefined);
+    }
+    flashToolbarToast(`Скопировано: ${btn.label}`);
+  };
 
   const safeStepIdx = Math.min(Math.max(0, stepIdx), Math.max(0, lesson.steps.length - 1));
   const activeStep = lesson.steps[safeStepIdx];
@@ -254,6 +325,64 @@ export function ModuleEditor({
           >
             <Save size={14} />
             <span>{saving ? "Сохранение…" : hasUnsavedChanges ? "Сохранить*" : "Сохранено"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Mode Switcher Bar */}
+      <div
+        className="ed-mode-switcher"
+        data-testid="editor-mode-switcher"
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          background: "#FFFFFF",
+          border: "2px solid var(--border)",
+          borderRadius: 14,
+          padding: "7px 10px",
+        }}
+      >
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          <button
+            type="button"
+            data-testid="editor-mode-simple"
+            aria-pressed={simpleMode}
+            onClick={() => setSimpleMode(true)}
+            style={{
+              padding: "6px 12px",
+              borderRadius: 10,
+              border: simpleMode ? "1.5px solid #6D28D9" : "1.5px solid var(--border-strong)",
+              background: simpleMode ? "#6D28D9" : "var(--surface-subtle)",
+              color: simpleMode ? "#FFFFFF" : "var(--ink)",
+              fontFamily: "var(--font-display)",
+              fontWeight: 800,
+              fontSize: 12.5,
+              transition: "background-color 120ms ease, border-color 120ms ease",
+            }}
+          >
+            ✨ Простой режим (без \ce и $)
+          </button>
+          <button
+            type="button"
+            data-testid="editor-mode-latex"
+            aria-pressed={!simpleMode}
+            onClick={() => setSimpleMode(false)}
+            style={{
+              padding: "6px 12px",
+              borderRadius: 10,
+              border: !simpleMode ? "1.5px solid #6D28D9" : "1.5px solid var(--border-strong)",
+              background: !simpleMode ? "#6D28D9" : "var(--surface-subtle)",
+              color: !simpleMode ? "#FFFFFF" : "var(--ink)",
+              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+              fontWeight: 700,
+              fontSize: 12,
+              transition: "background-color 120ms ease, border-color 120ms ease",
+            }}
+          >
+            {"</>"} Код LaTeX
           </button>
         </div>
       </div>
@@ -471,8 +600,54 @@ export function ModuleEditor({
         </div>
       </div>
 
-      {/* Chemical Symbol Palette */}
-      <ChemSymbolPalette getActiveField={() => activeFieldRef.current} />
+      {/* Quick-Insert Toolbar (Simple Mode) or Full LaTeX Symbol Palette */}
+      {simpleMode ? (
+        <div
+          className="ed-simple-toolbar"
+          data-testid="ed-simple-toolbar"
+          style={{
+            background: "#FFFFFF",
+            border: "2px solid #C4B5FD",
+            borderRadius: 16,
+            padding: "10px 12px",
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            boxShadow: "0 4px 14px rgba(109, 40, 217, 0.08)",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 6,
+            }}
+          >
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+              {SIMPLE_QUICK_BUTTONS.map((btn, bIdx) => (
+                <button
+                  key={bIdx}
+                  type="button"
+                  className="sym-chip"
+                  title={btn.title || btn.value}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleSimpleInsert(btn)}
+                >
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+            {toolbarToast && <span className="palette-toast">{toolbarToast}</span>}
+          </div>
+          <div className="palette-hint">
+            Пиши формулы обычно: H2SO4, Cu(OH)2↓, Fe2+ — редактор сам оформит красиво!
+          </div>
+        </div>
+      ) : (
+        <ChemSymbolPalette getActiveField={() => activeFieldRef.current} />
+      )}
 
       {/* Active Step Form */}
       {activeStep && (
@@ -527,6 +702,7 @@ export function ModuleEditor({
           <BlockEditor
             title="Блоки шага (текст, формулы, таблицы, 2D-молекулы, схемы)"
             blocks={activeStep.blocks ?? []}
+            simpleMode={simpleMode}
             onChange={(nextBlocks) => updateStep({ blocks: nextBlocks })}
           />
 
@@ -555,13 +731,14 @@ export function ModuleEditor({
                 </div>
                 {(activeStep.subquestions ?? []).map((sq, sqIdx) => (
                   <div key={sqIdx} className="ed-participant-row">
-                    <input
-                      type="text"
+                    <FriendlyChemInput
                       className="ed-input"
                       value={sq}
-                      onChange={(e) => {
+                      simpleMode={simpleMode}
+                      mode="rich"
+                      onChange={(nextVal) => {
                         const next = [...(activeStep.subquestions ?? [])];
-                        next[sqIdx] = e.target.value;
+                        next[sqIdx] = nextVal;
                         updateStep({ subquestions: next });
                       }}
                     />
@@ -614,22 +791,34 @@ export function ModuleEditor({
 
                 <label className="ed-field">
                   <span>Подсказка (по кнопке «Подсказка»)</span>
-                  <input
-                    type="text"
+                  <FriendlyChemInput
                     className="ed-input"
                     value={activeStep.hint ?? ""}
-                    onChange={(e) => updateStep({ hint: e.target.value })}
+                    simpleMode={simpleMode}
+                    mode="rich"
+                    placeholder={simpleMode ? "Например: вспомни реакцию с H2SO4" : ""}
+                    showPreview
+                    previewWhenFormattedOnly
+                    onChange={(hint) => updateStep({ hint })}
                   />
                 </label>
               </div>
 
               <label className="ed-field">
                 <span>Вопрос ученику (prompt)</span>
-                <textarea
+                <FriendlyChemTextarea
                   rows={2}
                   className="ed-textarea"
                   value={activeStep.prompt ?? ""}
-                  onChange={(e) => updateStep({ prompt: e.target.value })}
+                  simpleMode={simpleMode}
+                  mode="rich"
+                  placeholder={
+                    simpleMode
+                      ? "Пиши вопрос и формулы обычно: H2SO4, Cu(OH)2↓, Fe2+"
+                      : "Текст вопроса с $\\ce{...}$"
+                  }
+                  showPreview
+                  onChange={(prompt) => updateStep({ prompt })}
                 />
               </label>
 
@@ -650,55 +839,66 @@ export function ModuleEditor({
                     </button>
                   </div>
                   {(activeStep.options ?? []).map((opt, oIdx) => (
-                    <div key={oIdx} className="ed-option-row">
-                      <input
-                        type="radio"
-                        name={`correct-${safeStepIdx}`}
-                        checked={(activeStep.correctIndex ?? 0) === oIdx}
-                        onChange={() => updateStep({ correctIndex: oIdx })}
-                        title="Правильный ответ"
-                      />
-                      <input
-                        type="text"
-                        className="ed-input"
-                        placeholder={`Вариант ${oIdx + 1}`}
-                        value={opt}
-                        onChange={(e) => {
-                          const options = [...(activeStep.options ?? [])];
-                          options[oIdx] = e.target.value;
-                          updateStep({ options });
-                        }}
-                      />
-                      <input
-                        type="text"
-                        className="ed-input is-mono is-smiles-opt"
-                        placeholder="SMILES (необяз.)"
-                        value={activeStep.optionSmiles?.[oIdx] ?? ""}
-                        onChange={(e) => {
-                          const optSmiles = [...(activeStep.optionSmiles ?? [])];
-                          while (optSmiles.length < (activeStep.options?.length ?? 0)) {
-                            optSmiles.push("");
-                          }
-                          optSmiles[oIdx] = e.target.value;
-                          updateStep({ optionSmiles: optSmiles });
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="icon-sq-btn is-danger"
-                        disabled={(activeStep.options?.length ?? 0) <= 2}
-                        onClick={() => {
-                          const options = (activeStep.options ?? []).filter((_, i) => i !== oIdx);
-                          const optionSmiles = (activeStep.optionSmiles ?? []).filter(
-                            (_, i) => i !== oIdx
-                          );
-                          let correctIndex = activeStep.correctIndex ?? 0;
-                          if (correctIndex >= options.length) correctIndex = 0;
-                          updateStep({ options, optionSmiles, correctIndex });
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                    <div
+                      key={oIdx}
+                      style={{ display: "flex", flexDirection: "column", gap: 4 }}
+                    >
+                      <div className="ed-option-row">
+                        <input
+                          type="radio"
+                          name={`correct-${safeStepIdx}`}
+                          checked={(activeStep.correctIndex ?? 0) === oIdx}
+                          onChange={() => updateStep({ correctIndex: oIdx })}
+                          title="Правильный ответ"
+                        />
+                        <FriendlyChemInput
+                          className="ed-input"
+                          placeholder={`Вариант ${oIdx + 1}`}
+                          value={opt}
+                          simpleMode={simpleMode}
+                          mode="rich"
+                          onChange={(nextOpt) => {
+                            const options = [...(activeStep.options ?? [])];
+                            options[oIdx] = nextOpt;
+                            updateStep({ options });
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="ed-input is-mono is-smiles-opt"
+                          placeholder="SMILES (необяз.)"
+                          value={activeStep.optionSmiles?.[oIdx] ?? ""}
+                          onChange={(e) => {
+                            const optSmiles = [...(activeStep.optionSmiles ?? [])];
+                            while (optSmiles.length < (activeStep.options?.length ?? 0)) {
+                              optSmiles.push("");
+                            }
+                            optSmiles[oIdx] = e.target.value;
+                            updateStep({ optionSmiles: optSmiles });
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="icon-sq-btn is-danger"
+                          disabled={(activeStep.options?.length ?? 0) <= 2}
+                          onClick={() => {
+                            const options = (activeStep.options ?? []).filter((_, i) => i !== oIdx);
+                            const optionSmiles = (activeStep.optionSmiles ?? []).filter(
+                              (_, i) => i !== oIdx
+                            );
+                            let correctIndex = activeStep.correctIndex ?? 0;
+                            if (correctIndex >= options.length) correctIndex = 0;
+                            updateStep({ options, optionSmiles, correctIndex });
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                      {opt.trim() !== "" && /\$|\*\*/.test(opt) && (
+                        <div className="ed-preview-box" style={{ padding: "5px 9px", fontSize: 13 }}>
+                          <ChemRichText text={opt} />
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -868,17 +1068,24 @@ export function ModuleEditor({
                             {node.role === "given" && (
                               <label className="ed-field">
                                 <span>SMILES / формула</span>
-                                <input
-                                  type="text"
-                                  className="ed-input is-mono"
-                                  placeholder="SMILES или формула"
-                                  value={node.smiles ?? node.formulaText ?? ""}
-                                  onChange={(e) =>
-                                    exKind === "organic_chain"
-                                      ? updateNode({ smiles: e.target.value })
-                                      : updateNode({ formulaText: e.target.value })
-                                  }
-                                />
+                                {exKind === "organic_chain" ? (
+                                  <input
+                                    type="text"
+                                    className="ed-input is-mono"
+                                    placeholder="SMILES"
+                                    value={node.smiles ?? ""}
+                                    onChange={(e) => updateNode({ smiles: e.target.value })}
+                                  />
+                                ) : (
+                                  <FriendlyChemInput
+                                    className={`ed-input ${!simpleMode ? "is-mono" : ""}`}
+                                    placeholder={simpleMode ? "Формула, напр. FeS2" : "SMILES или формула"}
+                                    value={node.formulaText ?? ""}
+                                    simpleMode={simpleMode}
+                                    mode="rich"
+                                    onChange={(formulaText) => updateNode({ formulaText })}
+                                  />
+                                )}
                               </label>
                             )}
                           </div>
@@ -981,12 +1188,13 @@ export function ModuleEditor({
                                 </label>
                                 <label className="ed-field">
                                   <span>Красивый показ ответа</span>
-                                  <input
-                                    type="text"
+                                  <FriendlyChemInput
                                     className="ed-input"
-                                    placeholder="$\ce{Na2S2O3}$"
+                                    placeholder={simpleMode ? "Na2S2O3" : "$\\ce{Na2S2O3}$"}
                                     value={node.displayAnswer ?? ""}
-                                    onChange={(e) => updateNode({ displayAnswer: e.target.value })}
+                                    simpleMode={simpleMode}
+                                    mode="rich"
+                                    onChange={(displayAnswer) => updateNode({ displayAnswer })}
                                   />
                                 </label>
                               </div>
@@ -996,26 +1204,28 @@ export function ModuleEditor({
                             <div className="ed-row-2" style={{ borderTop: "1px dashed #CBD5E1", paddingTop: 8 }}>
                               <label className="ed-field">
                                 <span>Стрелка → реагент</span>
-                                <input
-                                  type="text"
+                                <FriendlyChemInput
                                   className="ed-input"
                                   value={arr.reagent ?? ""}
-                                  onChange={(e) => {
+                                  simpleMode={simpleMode}
+                                  mode="rich"
+                                  onChange={(reagent) => {
                                     const arrows = [...chain.arrows];
-                                    arrows[nIdx] = { ...arr, reagent: e.target.value };
+                                    arrows[nIdx] = { ...arr, reagent };
                                     updateStep({ chain: { ...chain, arrows } });
                                   }}
                                 />
                               </label>
                               <label className="ed-field">
                                 <span>Стрелка → условия</span>
-                                <input
-                                  type="text"
+                                <FriendlyChemInput
                                   className="ed-input"
                                   value={arr.conditions ?? ""}
-                                  onChange={(e) => {
+                                  simpleMode={simpleMode}
+                                  mode="rich"
+                                  onChange={(conditions) => {
                                     const arrows = [...chain.arrows];
-                                    arrows[nIdx] = { ...arr, conditions: e.target.value };
+                                    arrows[nIdx] = { ...arr, conditions };
                                     updateStep({ chain: { ...chain, arrows } });
                                   }}
                                 />
@@ -1083,11 +1293,12 @@ export function ModuleEditor({
                         <div className="ed-row-2">
                           <label className="ed-field">
                             <span>Формулировка пункта</span>
-                            <input
-                              type="text"
+                            <FriendlyChemInput
                               className="ed-input"
                               value={pt.label}
-                              onChange={(e) => updatePt({ label: e.target.value })}
+                              simpleMode={simpleMode}
+                              mode="rich"
+                              onChange={(label) => updatePt({ label })}
                             />
                           </label>
                           <label className="ed-field">
@@ -1167,13 +1378,14 @@ export function ModuleEditor({
                                   checked={(pt.correctIndex ?? 0) === oIdx}
                                   onChange={() => updatePt({ correctIndex: oIdx })}
                                 />
-                                <input
-                                  type="text"
+                                <FriendlyChemInput
                                   className="ed-input"
                                   value={o}
-                                  onChange={(e) => {
+                                  simpleMode={simpleMode}
+                                  mode="rich"
+                                  onChange={(nextOpt) => {
                                     const opts = [...(pt.options ?? [])];
-                                    opts[oIdx] = e.target.value;
+                                    opts[oIdx] = nextOpt;
                                     updatePt({ options: opts });
                                   }}
                                 />
@@ -1204,11 +1416,14 @@ export function ModuleEditor({
                         )}
                         <label className="ed-field">
                           <span>Пояснение пункта</span>
-                          <input
-                            type="text"
+                          <FriendlyChemInput
                             className="ed-input"
                             value={pt.explanation ?? ""}
-                            onChange={(e) => updatePt({ explanation: e.target.value })}
+                            simpleMode={simpleMode}
+                            mode="rich"
+                            showPreview
+                            previewWhenFormattedOnly
+                            onChange={(explanation) => updatePt({ explanation })}
                           />
                         </label>
                       </div>
@@ -1219,11 +1434,19 @@ export function ModuleEditor({
 
               <label className="ed-field">
                 <span>Краткое пояснение после проверки (explanation)</span>
-                <textarea
+                <FriendlyChemTextarea
                   rows={2}
                   className="ed-textarea"
                   value={activeStep.explanation ?? ""}
-                  onChange={(e) => updateStep({ explanation: e.target.value })}
+                  simpleMode={simpleMode}
+                  mode="rich"
+                  placeholder={
+                    simpleMode
+                      ? "Пояснение решения: H2SO4, Cu(OH)2↓, Fe2+ оформятся автоматически"
+                      : "Пояснение с $\\ce{...}$"
+                  }
+                  showPreview
+                  onChange={(explanation) => updateStep({ explanation })}
                 />
               </label>
 
@@ -1243,6 +1466,7 @@ export function ModuleEditor({
                     <BlockEditor
                       title="Блоки полного решения"
                       blocks={activeStep.solutionBlocks ?? []}
+                      simpleMode={simpleMode}
                       onChange={(nextSol) => updateStep({ solutionBlocks: nextSol })}
                     />
                   </div>

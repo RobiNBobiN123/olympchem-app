@@ -3,6 +3,7 @@ import { getOrCreateDeviceId } from "./storage";
 import { getTelegramDeviceLabel } from "./telegram";
 import {
   AccessKeyRecord,
+  AdminChatsPayload,
   AuthSession,
   BankProblem,
   CatalogDataset,
@@ -12,11 +13,13 @@ import {
   Lesson,
   RealProblem,
   RealProblemsCatalogDataset,
+  SupportChatThread,
   TrapCard,
   UserRole,
 } from "./types";
 
 export const ROOT_ADMIN_KEY = "KELIF-ROOT-2026-CHEM9";
+export const DEFAULT_NATIVE_API_BASE_URL = "https://moderately-modern-wasp.cloudpub.ru";
 
 const API_BASE_OVERRIDE_KEY = "olympchem_api_base_url_v1";
 const LOCAL_KEYS_STORAGE = "olympchem_local_keys_v1";
@@ -48,6 +51,12 @@ export function getApiBaseUrl(): string {
   const envUrl = import.meta.env.VITE_API_BASE_URL;
   if (typeof envUrl === "string" && envUrl.trim()) {
     return envUrl.trim().replace(/\/+$/, "");
+  }
+  if (
+    typeof window !== "undefined" &&
+    (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+  ) {
+    return DEFAULT_NATIVE_API_BASE_URL;
   }
   return "";
 }
@@ -395,16 +404,20 @@ export async function verifySessionKey(code: string): Promise<{
     : { valid: false };
 }
 
-export async function sendPresencePing(
-  accessKey: string,
-  payload: { activity: string; progressSummary?: KeyProgressSummary }
-): Promise<{
+export interface PresencePingResult {
   reachable: boolean;
   valid: boolean;
   code?: string;
   curriculumVersion?: string;
   access?: KeyAccessConfig;
-}> {
+  unreadAdminChats?: number;
+  unreadUserChats?: number;
+}
+
+export async function sendPresencePing(
+  accessKey: string,
+  payload: { activity: string; progressSummary?: KeyProgressSummary }
+): Promise<PresencePingResult> {
   const res = await tryApiFetch("/api/ping", {
     method: "POST",
     headers: {
@@ -433,6 +446,10 @@ export async function sendPresencePing(
     curriculumVersion:
       typeof res.json.curriculumVersion === "string" ? res.json.curriculumVersion : undefined,
     access: res.json.access as KeyAccessConfig | undefined,
+    unreadAdminChats:
+      typeof res.json.unreadAdminChats === "number" ? res.json.unreadAdminChats : undefined,
+    unreadUserChats:
+      typeof res.json.unreadUserChats === "number" ? res.json.unreadUserChats : undefined,
   };
 }
 
@@ -805,4 +822,130 @@ export async function deleteAccessKey(accessKey: string, code: string): Promise<
   if (code !== ROOT_ADMIN_KEY) {
     saveLocalKeys(loadLocalKeys().filter((k) => k.code !== code));
   }
+}
+
+// ==================== SUPPORT CHAT ====================
+
+export async function fetchMyChat(
+  code: string
+): Promise<{ ok: boolean; mode: "human" | "deepseek"; thread: SupportChatThread; error?: string }> {
+  const emptyThread: SupportChatThread = {
+    code,
+    displayName: "",
+    label: "",
+    updatedAt: "",
+    unreadByAdmin: 0,
+    unreadByUser: 0,
+    messages: [],
+  };
+  const res = await tryApiFetch("/api/chat/messages", {
+    headers: { "x-access-key": code },
+    cache: "no-store",
+  });
+  if (!res.reachable || !res.json) {
+    return { ok: false, mode: "human", thread: emptyThread, error: "Нет связи с сервером" };
+  }
+  if (res.status >= 400 || res.json.ok === false) {
+    return {
+      ok: false,
+      mode: "human",
+      thread: emptyThread,
+      error: typeof res.json.error === "string" ? res.json.error : "Не удалось загрузить чат",
+    };
+  }
+  return {
+    ok: true,
+    mode: res.json.mode === "deepseek" ? "deepseek" : "human",
+    thread: (res.json.thread as SupportChatThread) || emptyThread,
+  };
+}
+
+export async function sendMyChatMessage(
+  code: string,
+  text: string,
+  context?: string
+): Promise<{ ok: boolean; mode: "human" | "deepseek"; thread?: SupportChatThread; error?: string }> {
+  const res = await tryApiFetch("/api/chat/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-access-key": code,
+    },
+    body: JSON.stringify({ text, context }),
+  });
+  if (!res.reachable || !res.json) {
+    return { ok: false, mode: "human", error: "Нет связи с сервером" };
+  }
+  if (res.status >= 400 || res.json.ok === false) {
+    return {
+      ok: false,
+      mode: res.json.mode === "deepseek" ? "deepseek" : "human",
+      error: typeof res.json.error === "string" ? res.json.error : "Не удалось отправить сообщение",
+    };
+  }
+  return {
+    ok: true,
+    mode: res.json.mode === "deepseek" ? "deepseek" : "human",
+    thread: res.json.thread as SupportChatThread | undefined,
+  };
+}
+
+export async function markMyChatRead(code: string): Promise<void> {
+  await tryApiFetch("/api/chat/read", {
+    method: "POST",
+    headers: { "x-access-key": code },
+  });
+}
+
+export async function fetchAdminChats(code: string): Promise<AdminChatsPayload> {
+  const res = await tryApiFetch("/api/admin/chats", {
+    headers: { "x-access-key": code },
+    cache: "no-store",
+  });
+  const json = assertApiOk(res, "Не удалось загрузить обращения учеников");
+  return {
+    ok: true,
+    mode: json.mode === "deepseek" ? "deepseek" : "human",
+    totalUnread: Number(json.totalUnread || 0),
+    threads: Array.isArray(json.threads) ? (json.threads as SupportChatThread[]) : [],
+  };
+}
+
+export async function replyAdminChat(
+  code: string,
+  targetCode: string,
+  text: string
+): Promise<{ ok: boolean; thread?: SupportChatThread; error?: string }> {
+  const res = await tryApiFetch("/api/admin/chats/reply", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-access-key": code,
+    },
+    body: JSON.stringify({ code: targetCode, text }),
+  });
+  if (!res.reachable || !res.json) {
+    return { ok: false, error: "Нет связи с сервером" };
+  }
+  if (res.status >= 400 || res.json.ok === false) {
+    return {
+      ok: false,
+      error: typeof res.json.error === "string" ? res.json.error : "Не удалось отправить ответ",
+    };
+  }
+  return {
+    ok: true,
+    thread: res.json.thread as SupportChatThread | undefined,
+  };
+}
+
+export async function markAdminChatRead(code: string, targetCode: string): Promise<void> {
+  await tryApiFetch("/api/admin/chats/read", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-access-key": code,
+    },
+    body: JSON.stringify({ code: targetCode }),
+  });
 }

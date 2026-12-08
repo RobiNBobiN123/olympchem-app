@@ -15,6 +15,7 @@ const SERVER_DATA_DIR = process.env.SERVER_DATA_DIR
 
 const KEYS_FILE = path.join(DATA_STORE_DIR, "auth_keys.json");
 const PRESENCE_FILE = path.join(DATA_STORE_DIR, "presence.json");
+const SUPPORT_CHATS_FILE = path.join(DATA_STORE_DIR, "support_chats.json");
 const MEDIA_SECRET_FILE = path.join(DATA_STORE_DIR, "media_secret.key");
 const CURRICULUM_FILE = path.join(SERVER_DATA_DIR, "curriculum.json");
 const BACKUP_FILE = path.join(DATA_STORE_DIR, "curriculum.backup.json");
@@ -768,6 +769,112 @@ function buildPresenceView(record) {
   };
 }
 
+// ==================== SUPPORT CHATS ====================
+
+function loadSupportChats() {
+  ensureDir(DATA_STORE_DIR);
+  if (!fs.existsSync(SUPPORT_CHATS_FILE)) return {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(SUPPORT_CHATS_FILE, "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // ignore corrupt/empty store
+  }
+  return {};
+}
+
+function saveSupportChats(store) {
+  writeFileAtomic(SUPPORT_CHATS_FILE, JSON.stringify(store, null, 2));
+}
+
+function getChatAiMode() {
+  return process.env.DEEPSEEK_API_KEY && process.env.DEEPSEEK_CHAT_ENABLED === "1"
+    ? "deepseek"
+    : "human";
+}
+
+function resolveChatDisplayName(record, deviceId) {
+  loadPresenceStore();
+  const pEntry = presenceStore[record.code];
+  if (deviceId && pEntry?.devices?.[deviceId]?.displayName) {
+    return pEntry.devices[deviceId].displayName;
+  }
+  const acts = Array.isArray(record.activations) ? record.activations : [];
+  if (deviceId) {
+    const hit = acts.find((a) => a.deviceId === deviceId && a.displayName);
+    if (hit) return hit.displayName;
+  }
+  for (let i = acts.length - 1; i >= 0; i--) {
+    if (acts[i]?.displayName) return acts[i].displayName;
+  }
+  return record.label || "Ученик";
+}
+
+function buildEmptyChatThread(record, deviceId) {
+  return {
+    code: record.code,
+    displayName: resolveChatDisplayName(record, deviceId),
+    label: record.label || "",
+    updatedAt: "",
+    unreadByAdmin: 0,
+    unreadByUser: 0,
+    messages: [],
+  };
+}
+
+async function maybeReplyWithDeepSeek(thread) {
+  const apiKey = (process.env.DEEPSEEK_API_KEY || "").trim();
+  if (!apiKey || process.env.DEEPSEEK_CHAT_ENABLED !== "1") {
+    return null;
+  }
+  try {
+    const recent = (Array.isArray(thread.messages) ? thread.messages : []).slice(-16);
+    const apiMessages = [
+      {
+        role: "system",
+        content:
+          "Ты — доброжелательный наставник платформы «ОлимпХимия» (подготовка к ВсОШ, Всесиб и МОШ по химии). Отвечай чётко, по делу и на русском языке. Помогай ученику разобраться с вопросами по теории, задачам и работе платформы.",
+      },
+      ...recent.map((m) => ({
+        role: m.sender === "user" ? "user" : "assistant",
+        content: m.context ? `[Контекст: ${m.context}]\n${m.text}` : m.text,
+      })),
+    ];
+
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 25000) : null;
+    try {
+      const resp = await fetch("https://api.deepseek.com/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "deepseek-chat",
+          messages: apiMessages,
+          temperature: 0.4,
+          max_tokens: 900,
+        }),
+        signal: controller ? controller.signal : undefined,
+      });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content === "string" && content.trim()) {
+        return content.trim().slice(0, 3000);
+      }
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
 // ==================== MEDIA SIGNING ====================
 
 function signMediaUrl(rawPath) {
@@ -1117,6 +1224,13 @@ export function createApiMiddleware() {
           progressSummary: body.progressSummary,
         });
 
+        const chatsStore = loadSupportChats();
+        const isAdminRole = auth.record.role === "root_admin" || auth.record.role === "admin";
+        const unreadAdminChats = isAdminRole
+          ? Object.values(chatsStore).reduce((sum, t) => sum + Number(t?.unreadByAdmin || 0), 0)
+          : 0;
+        const unreadUserChats = Number(chatsStore[auth.record.code]?.unreadByUser || 0);
+
         sendJson(req, res, 200, {
           ok: true,
           valid: true,
@@ -1124,7 +1238,236 @@ export function createApiMiddleware() {
           curriculumVersion,
           realVersion,
           access: auth.access,
+          unreadAdminChats,
+          unreadUserChats,
         });
+        return;
+      }
+
+      // Support chat: user messages
+      if (method === "GET" && pathname === "/api/chat/messages") {
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const chats = loadSupportChats();
+        const existing = chats[auth.record.code];
+        const thread = existing
+          ? {
+              code: auth.record.code,
+              displayName: existing.displayName || resolveChatDisplayName(auth.record, auth.deviceId),
+              label: existing.label ?? auth.record.label ?? "",
+              updatedAt: existing.updatedAt || "",
+              unreadByAdmin: Number(existing.unreadByAdmin || 0),
+              unreadByUser: Number(existing.unreadByUser || 0),
+              messages: Array.isArray(existing.messages) ? existing.messages : [],
+            }
+          : buildEmptyChatThread(auth.record, auth.deviceId);
+
+        sendJson(req, res, 200, {
+          ok: true,
+          mode: getChatAiMode(),
+          thread,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/chat/send") {
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const body = await readJsonBody(req);
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        if (text.length < 1 || text.length > 2000) {
+          sendJson(req, res, 400, {
+            ok: false,
+            error: "Сообщение должно содержать от 1 до 2000 символов",
+          });
+          return;
+        }
+        const rawContext = typeof body.context === "string" ? body.context.trim() : "";
+        const context = rawContext ? rawContext.slice(0, 240) : undefined;
+
+        const chats = loadSupportChats();
+        const nowIso = new Date().toISOString();
+        const senderName = resolveChatDisplayName(auth.record, auth.deviceId);
+        const existing = chats[auth.record.code] || buildEmptyChatThread(auth.record, auth.deviceId);
+        const messages = Array.isArray(existing.messages) ? [...existing.messages] : [];
+
+        const userMsg = {
+          id: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+          sender: "user",
+          senderName,
+          text,
+          ...(context ? { context } : {}),
+          at: nowIso,
+        };
+        messages.push(userMsg);
+
+        const thread = {
+          code: auth.record.code,
+          displayName: senderName,
+          label: auth.record.label || existing.label || "",
+          updatedAt: nowIso,
+          unreadByAdmin: Number(existing.unreadByAdmin || 0),
+          unreadByUser: Number(existing.unreadByUser || 0),
+          messages,
+        };
+
+        const aiText = await maybeReplyWithDeepSeek(thread);
+        if (aiText) {
+          const aiNow = new Date().toISOString();
+          thread.messages.push({
+            id: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+            sender: "ai",
+            senderName: "ИИ-наставник",
+            text: aiText,
+            at: aiNow,
+          });
+          thread.updatedAt = aiNow;
+        } else {
+          thread.unreadByAdmin += 1;
+        }
+
+        if (thread.messages.length > 200) {
+          thread.messages = thread.messages.slice(-200);
+        }
+
+        chats[auth.record.code] = thread;
+        saveSupportChats(chats);
+
+        sendJson(req, res, 200, {
+          ok: true,
+          mode: getChatAiMode(),
+          thread,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/chat/read") {
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const chats = loadSupportChats();
+        if (chats[auth.record.code] && chats[auth.record.code].unreadByUser) {
+          chats[auth.record.code].unreadByUser = 0;
+          saveSupportChats(chats);
+        }
+
+        sendJson(req, res, 200, { ok: true });
+        return;
+      }
+
+      // Support chat: admin endpoints
+      if (method === "GET" && pathname === "/api/admin/chats") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const chats = loadSupportChats();
+        const threads = Object.values(chats)
+          .filter((t) => t && typeof t === "object" && typeof t.code === "string")
+          .map((t) => ({
+            code: t.code,
+            displayName: t.displayName || "Ученик",
+            label: t.label || "",
+            updatedAt: t.updatedAt || "",
+            unreadByAdmin: Number(t.unreadByAdmin || 0),
+            unreadByUser: Number(t.unreadByUser || 0),
+            messages: Array.isArray(t.messages) ? t.messages : [],
+          }))
+          .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0));
+
+        const totalUnread = threads.reduce((sum, t) => sum + t.unreadByAdmin, 0);
+
+        sendJson(req, res, 200, {
+          ok: true,
+          mode: getChatAiMode(),
+          totalUnread,
+          threads,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/admin/chats/reply") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const body = await readJsonBody(req);
+        const targetCode = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        if (!targetCode) {
+          sendJson(req, res, 400, { ok: false, error: "Не указан ключ ученика" });
+          return;
+        }
+        if (text.length < 1 || text.length > 3000) {
+          sendJson(req, res, 400, {
+            ok: false,
+            error: "Ответ должен содержать от 1 до 3000 символов",
+          });
+          return;
+        }
+
+        const chats = loadSupportChats();
+        let thread = chats[targetCode];
+        if (!thread) {
+          const targetRec = keys.find((k) => k.code === targetCode);
+          if (!targetRec) {
+            sendJson(req, res, 404, { ok: false, error: "Чат ученика не найден" });
+            return;
+          }
+          thread = buildEmptyChatThread(targetRec, "");
+        }
+
+        const nowIso = new Date().toISOString();
+        const messages = Array.isArray(thread.messages) ? [...thread.messages] : [];
+        messages.push({
+          id: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+          sender: "admin",
+          senderName: "Первоадмин",
+          text,
+          at: nowIso,
+        });
+
+        const updatedThread = {
+          code: targetCode,
+          displayName: thread.displayName || "Ученик",
+          label: thread.label || "",
+          updatedAt: nowIso,
+          unreadByAdmin: 0,
+          unreadByUser: Number(thread.unreadByUser || 0) + 1,
+          messages: messages.length > 200 ? messages.slice(-200) : messages,
+        };
+
+        chats[targetCode] = updatedThread;
+        saveSupportChats(chats);
+
+        sendJson(req, res, 200, {
+          ok: true,
+          thread: updatedThread,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/admin/chats/read") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const body = await readJsonBody(req);
+        const targetCode = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+        if (!targetCode) {
+          sendJson(req, res, 400, { ok: false, error: "Не указан ключ ученика" });
+          return;
+        }
+
+        const chats = loadSupportChats();
+        if (chats[targetCode] && chats[targetCode].unreadByAdmin) {
+          chats[targetCode].unreadByAdmin = 0;
+          saveSupportChats(chats);
+        }
+
+        sendJson(req, res, 200, { ok: true });
         return;
       }
 

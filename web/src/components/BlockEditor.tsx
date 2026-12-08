@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -8,14 +8,186 @@ import {
 } from "lucide-react";
 import { Molecule } from "openchemlib";
 import { MoleculeSpec, SchemeParticipant, TheoryBlock } from "../types";
+import {
+  friendlyTextToRich,
+  isPureChemLatex,
+  latexFormulaToSimple,
+  richTextToFriendly,
+  simpleFormulaToLatex,
+} from "../utils/chemFriendly";
 import { ChemRichText, FormulaBlock } from "./ChemRichText";
 import { MoleculeSvg } from "./MoleculeSvg";
 import { ReactionScheme } from "./ReactionScheme";
+
+type FriendlyMode = "rich" | "formula";
+
+function toDisplayValue(stored: string, simpleMode: boolean, mode: FriendlyMode): string {
+  if (!simpleMode) return stored;
+  if (mode === "formula") {
+    return isPureChemLatex(stored) ? latexFormulaToSimple(stored) : stored;
+  }
+  return richTextToFriendly(stored);
+}
+
+function fromDisplayValue(raw: string, simpleMode: boolean, mode: FriendlyMode): string {
+  if (!simpleMode) return raw;
+  if (mode === "formula") {
+    return simpleFormulaToLatex(raw);
+  }
+  return friendlyTextToRich(raw);
+}
+
+function useFriendlyDraft(
+  value: string,
+  onChange: (nextStored: string) => void,
+  simpleMode: boolean,
+  mode: FriendlyMode
+) {
+  const [draft, setDraft] = useState<string>(() => toDisplayValue(value, simpleMode, mode));
+  const focusedRef = useRef(false);
+  const lastEmittedRef = useRef<string | null>(null);
+  const prevSimpleRef = useRef(simpleMode);
+  const prevModeRef = useRef(mode);
+
+  useEffect(() => {
+    const modeChanged = prevSimpleRef.current !== simpleMode || prevModeRef.current !== mode;
+    prevSimpleRef.current = simpleMode;
+    prevModeRef.current = mode;
+
+    if (modeChanged || !focusedRef.current || value !== lastEmittedRef.current) {
+      setDraft(toDisplayValue(value, simpleMode, mode));
+      if (modeChanged) {
+        lastEmittedRef.current = null;
+      }
+    }
+  }, [value, simpleMode, mode]);
+
+  const handleFocus = () => {
+    focusedRef.current = true;
+  };
+
+  const handleBlur = () => {
+    focusedRef.current = false;
+    lastEmittedRef.current = null;
+    setDraft(toDisplayValue(value, simpleMode, mode));
+  };
+
+  const handleChange = (raw: string) => {
+    setDraft(raw);
+    const stored = fromDisplayValue(raw, simpleMode, mode);
+    lastEmittedRef.current = stored;
+    onChange(stored);
+  };
+
+  return { draft, handleFocus, handleBlur, handleChange };
+}
+
+export interface FriendlyChemTextareaProps {
+  value: string;
+  onChange: (nextStored: string) => void;
+  simpleMode: boolean;
+  mode?: FriendlyMode;
+  rows?: number;
+  className?: string;
+  placeholder?: string;
+  showPreview?: boolean;
+}
+
+export function FriendlyChemTextarea({
+  value,
+  onChange,
+  simpleMode,
+  mode = "rich",
+  rows = 3,
+  className = "ed-textarea",
+  placeholder,
+  showPreview = false,
+}: FriendlyChemTextareaProps) {
+  const { draft, handleFocus, handleBlur, handleChange } = useFriendlyDraft(
+    value,
+    onChange,
+    simpleMode,
+    mode
+  );
+
+  return (
+    <>
+      <textarea
+        rows={rows}
+        className={className}
+        placeholder={placeholder}
+        value={draft}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        onChange={(e) => handleChange(e.target.value)}
+      />
+      {showPreview && value.trim() !== "" && (
+        <div className="ed-preview-box">
+          {mode === "formula" ? <FormulaBlock latex={value} /> : <ChemRichText text={value} />}
+        </div>
+      )}
+    </>
+  );
+}
+
+export interface FriendlyChemInputProps {
+  value: string;
+  onChange: (nextStored: string) => void;
+  simpleMode: boolean;
+  mode?: FriendlyMode;
+  className?: string;
+  placeholder?: string;
+  showPreview?: boolean;
+  previewWhenFormattedOnly?: boolean;
+}
+
+export function FriendlyChemInput({
+  value,
+  onChange,
+  simpleMode,
+  mode = "rich",
+  className = "ed-input",
+  placeholder,
+  showPreview = false,
+  previewWhenFormattedOnly = false,
+}: FriendlyChemInputProps) {
+  const { draft, handleFocus, handleBlur, handleChange } = useFriendlyDraft(
+    value,
+    onChange,
+    simpleMode,
+    mode
+  );
+
+  const shouldRenderPreview =
+    showPreview &&
+    value.trim() !== "" &&
+    (!previewWhenFormattedOnly || /\$|\*\*/.test(value));
+
+  return (
+    <>
+      <input
+        type="text"
+        className={className}
+        placeholder={placeholder}
+        value={draft}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        onChange={(e) => handleChange(e.target.value)}
+      />
+      {shouldRenderPreview && (
+        <div className="ed-preview-box">
+          {mode === "formula" ? <FormulaBlock latex={value} /> : <ChemRichText text={value} />}
+        </div>
+      )}
+    </>
+  );
+}
 
 interface BlockEditorProps {
   blocks: TheoryBlock[];
   onChange: (next: TheoryBlock[]) => void;
   title?: string;
+  simpleMode?: boolean;
 }
 
 const BLOCK_TYPE_LABELS: { type: TheoryBlock["type"]; label: string }[] = [
@@ -55,7 +227,7 @@ function createEmptyBlock(type: TheoryBlock["type"]): TheoryBlock {
     case "paragraph":
       return { type: "paragraph", text: "Новый абзац теории с формулой $\\ce{H2O}$." };
     case "formula":
-      return { type: "formula", latex: "\\Delta_r G^\\circ = \\Delta_r H^\\circ - T\\Delta_r S^\\circ" };
+      return { type: "formula", latex: "\\ce{CuSO4 + 2NaOH -> Cu(OH)2 v + Na2SO4}" };
     case "table":
       return {
         type: "table",
@@ -91,8 +263,15 @@ function createEmptyBlock(type: TheoryBlock["type"]): TheoryBlock {
   }
 }
 
-export function BlockEditor({ blocks, onChange, title = "Блоки контента" }: BlockEditorProps) {
+export function BlockEditor({
+  blocks,
+  onChange,
+  title = "Блоки контента",
+  simpleMode,
+}: BlockEditorProps) {
   const [insertSlot, setInsertSlot] = useState<number | null>(null);
+  const [localSimpleMode, setLocalSimpleMode] = useState(true);
+  const isSimple = simpleMode ?? localSimpleMode;
 
   const updateBlock = (idx: number, nextBlock: TheoryBlock) => {
     const next = [...blocks];
@@ -132,7 +311,18 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
   return (
     <div className="block-editor-list">
       <div className="editor-section-head">
-        <span className="editor-section-title">{title} ({blocks.length})</span>
+        <span className="editor-section-title">
+          {title} ({blocks.length})
+        </span>
+        {simpleMode === undefined && (
+          <button
+            type="button"
+            className="mini-chip-btn"
+            onClick={() => setLocalSimpleMode((v) => !v)}
+          >
+            {isSimple ? "✨ Простой режим" : "</> Код LaTeX"}
+          </button>
+        )}
       </div>
 
       {blocks.length === 0 && (
@@ -211,37 +401,63 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
 
             {block.type === "paragraph" && (
               <div className="block-fields">
-                <textarea
+                <FriendlyChemTextarea
                   rows={3}
                   className="ed-textarea"
                   value={block.text ?? ""}
-                  placeholder="Текст с $\ce{...}$ и **выделением**"
-                  onChange={(e) => updateBlock(idx, { ...block, text: e.target.value })}
+                  simpleMode={isSimple}
+                  mode="rich"
+                  placeholder={
+                    isSimple
+                      ? "Пиши обычный текст и формулы: H2SO4, Cu(OH)2↓, Fe2+ и **выделение**"
+                      : "Текст с $\\ce{...}$ и **выделением**"
+                  }
+                  showPreview
+                  onChange={(text) => updateBlock(idx, { ...block, text })}
                 />
-                {block.text && (
-                  <div className="ed-preview-box">
-                    <ChemRichText text={block.text} />
-                  </div>
-                )}
               </div>
             )}
 
-            {block.type === "formula" && (
-              <div className="block-fields">
-                <textarea
-                  rows={2}
-                  className="ed-textarea is-mono"
-                  value={block.latex ?? ""}
-                  placeholder="LaTeX / \ce{...} без обрамляющих $$"
-                  onChange={(e) => updateBlock(idx, { ...block, latex: e.target.value })}
-                />
-                {block.latex && (
-                  <div className="ed-preview-box">
-                    <FormulaBlock latex={block.latex} />
-                  </div>
-                )}
-              </div>
-            )}
+            {block.type === "formula" && (() => {
+              const pureChem = isPureChemLatex(block.latex ?? "");
+              return (
+                <div className="block-fields">
+                  {isSimple && !pureChem && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          padding: "2px 9px",
+                          borderRadius: 999,
+                          background: "#FEF3C7",
+                          border: "1px solid #FCD34D",
+                          color: "#92400E",
+                          fontSize: 11.5,
+                          fontWeight: 800,
+                        }}
+                      >
+                        Мат-формула (LaTeX)
+                      </span>
+                    </div>
+                  )}
+                  <FriendlyChemTextarea
+                    rows={2}
+                    className={`ed-textarea ${!isSimple || !pureChem ? "is-mono" : ""}`}
+                    value={block.latex ?? ""}
+                    simpleMode={isSimple}
+                    mode="formula"
+                    placeholder={
+                      isSimple
+                        ? "Например: CuSO4 + 2NaOH → Cu(OH)2↓ + Na2SO4"
+                        : "LaTeX / \\ce{...} без обрамляющих $$"
+                    }
+                    showPreview
+                    onChange={(latex) => updateBlock(idx, { ...block, latex })}
+                  />
+                </div>
+              );
+            })()}
 
             {block.type === "callout" && (
               <div className="block-fields">
@@ -273,11 +489,19 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
                     />
                   </label>
                 </div>
-                <textarea
+                <FriendlyChemTextarea
                   rows={3}
                   className="ed-textarea"
                   value={block.text ?? ""}
-                  onChange={(e) => updateBlock(idx, { ...block, text: e.target.value })}
+                  simpleMode={isSimple}
+                  mode="rich"
+                  placeholder={
+                    isSimple
+                      ? "Текст плашки: формулы H2SO4, Fe2+, Cu(OH)2↓ оформятся автоматически"
+                      : "Текст с $\\ce{...}$ и **выделением**"
+                  }
+                  showPreview
+                  onChange={(text) => updateBlock(idx, { ...block, text })}
                 />
               </div>
             )}
@@ -289,7 +513,10 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
                     type="button"
                     className="mini-chip-btn"
                     onClick={() => {
-                      const headers = [...(block.headers ?? []), `Столбец ${(block.headers?.length ?? 0) + 1}`];
+                      const headers = [
+                        ...(block.headers ?? []),
+                        `Столбец ${(block.headers?.length ?? 0) + 1}`,
+                      ];
                       const rows = (block.rows ?? []).map((r) => [...r, ""]);
                       updateBlock(idx, { ...block, headers, rows });
                     }}
@@ -338,13 +565,14 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
                       <tr>
                         {(block.headers ?? []).map((h, hIdx) => (
                           <th key={hIdx}>
-                            <input
-                              type="text"
+                            <FriendlyChemInput
                               className="ed-cell-input is-head"
                               value={h}
-                              onChange={(e) => {
+                              simpleMode={isSimple}
+                              mode="rich"
+                              onChange={(nextVal) => {
                                 const headers = [...(block.headers ?? [])];
-                                headers[hIdx] = e.target.value;
+                                headers[hIdx] = nextVal;
                                 updateBlock(idx, { ...block, headers });
                               }}
                             />
@@ -357,13 +585,14 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
                         <tr key={rIdx}>
                           {row.map((cell, cIdx) => (
                             <td key={cIdx}>
-                              <input
-                                type="text"
+                              <FriendlyChemInput
                                 className="ed-cell-input"
                                 value={cell}
-                                onChange={(e) => {
+                                simpleMode={isSimple}
+                                mode="rich"
+                                onChange={(nextVal) => {
                                   const rows = (block.rows ?? []).map((r) => [...r]);
-                                  rows[rIdx][cIdx] = e.target.value;
+                                  rows[rIdx][cIdx] = nextVal;
                                   updateBlock(idx, { ...block, rows });
                                 }}
                               />
@@ -374,6 +603,35 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
                     </tbody>
                   </table>
                 </div>
+
+                {(block.headers?.length ?? 0) > 0 && (block.rows?.length ?? 0) > 0 && (
+                  <div className="ed-preview-box">
+                    <div className="chem-table-wrap">
+                      <table className="chem-table">
+                        <thead>
+                          <tr>
+                            {(block.headers ?? []).map((h, hIdx) => (
+                              <th key={hIdx}>
+                                <ChemRichText text={h} />
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(block.rows ?? []).map((row, rIdx) => (
+                            <tr key={rIdx}>
+                              {row.map((cell, cIdx) => (
+                                <td key={cIdx}>
+                                  <ChemRichText text={cell} />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -431,14 +689,15 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
                               updateBlock(idx, { ...block, items });
                             }}
                           />
-                          <input
-                            type="text"
-                            className="ed-input is-mono"
-                            placeholder="Формула, напр. $\ce{C6H6}$"
+                          <FriendlyChemInput
+                            className={`ed-input ${!isSimple ? "is-mono" : ""}`}
+                            placeholder={isSimple ? "Формула, напр. C6H6" : "Формула, напр. $\\ce{C6H6}$"}
                             value={item.formula ?? ""}
-                            onChange={(e) => {
+                            simpleMode={isSimple}
+                            mode="rich"
+                            onChange={(formula) => {
                               const items = [...(block.items ?? [])];
-                              items[mIdx] = { ...item, formula: e.target.value };
+                              items[mIdx] = { ...item, formula };
                               updateBlock(idx, { ...block, items });
                             }}
                           />
@@ -504,14 +763,15 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
                   </div>
                   {(block.reactants ?? []).map((r, rIdx) => (
                     <div key={rIdx} className="ed-participant-row">
-                      <input
-                        type="text"
+                      <FriendlyChemInput
                         className="ed-input"
                         placeholder="Подпись / формула"
                         value={r.label}
-                        onChange={(e) => {
+                        simpleMode={isSimple}
+                        mode="rich"
+                        onChange={(label) => {
                           const reactants = [...(block.reactants ?? [])];
-                          reactants[rIdx] = { ...r, label: e.target.value };
+                          reactants[rIdx] = { ...r, label };
                           updateBlock(idx, { ...block, reactants });
                         }}
                       />
@@ -544,22 +804,24 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
                 <div className="ed-row-2">
                   <label className="ed-field">
                     <span>Надпись у стрелки</span>
-                    <input
-                      type="text"
+                    <FriendlyChemInput
                       className="ed-input"
                       placeholder="Название реакции / реагент"
                       value={block.arrowText ?? ""}
-                      onChange={(e) => updateBlock(idx, { ...block, arrowText: e.target.value })}
+                      simpleMode={isSimple}
+                      mode="rich"
+                      onChange={(arrowText) => updateBlock(idx, { ...block, arrowText })}
                     />
                   </label>
                   <label className="ed-field">
                     <span>Условия (t, p, кат.)</span>
-                    <input
-                      type="text"
+                    <FriendlyChemInput
                       className="ed-input"
                       placeholder="150 °C, H2SO4"
                       value={block.conditions ?? ""}
-                      onChange={(e) => updateBlock(idx, { ...block, conditions: e.target.value })}
+                      simpleMode={isSimple}
+                      mode="rich"
+                      onChange={(conditions) => updateBlock(idx, { ...block, conditions })}
                     />
                   </label>
                 </div>
@@ -583,14 +845,15 @@ export function BlockEditor({ blocks, onChange, title = "Блоки контен
                   </div>
                   {(block.products ?? []).map((p, pIdx) => (
                     <div key={pIdx} className="ed-participant-row">
-                      <input
-                        type="text"
+                      <FriendlyChemInput
                         className="ed-input"
                         placeholder="Подпись / формула"
                         value={p.label}
-                        onChange={(e) => {
+                        simpleMode={isSimple}
+                        mode="rich"
+                        onChange={(label) => {
                           const products = [...(block.products ?? [])];
-                          products[pIdx] = { ...p, label: e.target.value };
+                          products[pIdx] = { ...p, label };
                           updateBlock(idx, { ...block, products });
                         }}
                       />

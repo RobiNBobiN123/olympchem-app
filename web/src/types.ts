@@ -373,3 +373,29 @@ export interface UserProgressState {
   solvedBankIds?: string[];
   solvedRealIds?: number[];
 }
+
+export interface ChatMessage {
+  id: string;
+  sender: "user" | "admin" | "ai";
+  senderName: string;
+  text: string;
+  context?: string;
+  at: string;
+}
+
+export interface SupportChatThread {
+  code: string;
+  displayName: string;
+  label: string;
+  updatedAt: string;
+  unreadByAdmin: number;
+  unreadByUser: number;
+  messages: ChatMessage[];
+}
+
+export interface AdminChatsPayload {
+  ok: boolean;
+  mode: "human" | "deepseek";
+  totalUnread: number;
+  threads: SupportChatThread[];
+}

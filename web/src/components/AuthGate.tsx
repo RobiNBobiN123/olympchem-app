@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
-import { FlaskConical, KeyRound, Server, ShieldCheck, Wifi } from "lucide-react";
-import { checkServerMode, getApiBaseUrl, loginWithKey, setApiBaseUrl } from "../api";
+import { FlaskConical, KeyRound, ShieldCheck } from "lucide-react";
+import { loginWithKey } from "../api";
 import { getTelegramDisplayName, getTelegramPlatform, isTelegramMiniApp } from "../telegram";
 import { AuthSession } from "../types";
 
@@ -8,20 +8,7 @@ interface AuthGateProps {
   onSuccess: (session: AuthSession) => void;
 }
 
-function normalizeServerUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, "");
-  if (!trimmed) return "";
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (/^(\d{1,3}(\.\d{1,3}){3}|localhost)(:\d+)?(\/.*)?$/i.test(trimmed)) {
-    return `http://${trimmed}`;
-  }
-  return `https://${trimmed}`;
-}
-
 export function AuthGate({ onSuccess }: AuthGateProps) {
-  const isNativeApk = Boolean(
-    (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
-  );
   const inTelegram = isTelegramMiniApp();
   const tgPlatform = inTelegram ? getTelegramPlatform() : null;
   const tgPlatformLabel =
@@ -35,29 +22,10 @@ export function AuthGate({ onSuccess }: AuthGateProps) {
       ? "Desktop"
       : "";
 
-  const initialServer = getApiBaseUrl();
   const [code, setCode] = useState("");
   const [displayName, setDisplayName] = useState(() => (inTelegram ? getTelegramDisplayName() : ""));
-  const [serverUrl, setServerUrl] = useState(initialServer);
-  const [serverPanelOpen, setServerPanelOpen] = useState(isNativeApk && !initialServer && !inTelegram);
-  const [pingStatus, setPingStatus] = useState<"idle" | "checking" | "ok" | "fail">("idle");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const handleCheckServer = async () => {
-    const normalized = normalizeServerUrl(serverUrl);
-    if (!normalized && isNativeApk) {
-      setPingStatus("fail");
-      setError("Укажите адрес вашего VPS-сервера (например https://domain.ru или http://IP)");
-      return;
-    }
-    setServerUrl(normalized);
-    setApiBaseUrl(normalized);
-    setPingStatus("checking");
-    setError(null);
-    const mode = await checkServerMode();
-    setPingStatus(mode === "server" ? "ok" : "fail");
-  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -65,17 +33,6 @@ export function AuthGate({ onSuccess }: AuthGateProps) {
     if (!cleaned) {
       setError("Введите ключ доступа");
       return;
-    }
-
-    const normalizedServer = normalizeServerUrl(serverUrl);
-    if (isNativeApk && !normalizedServer) {
-      setServerPanelOpen(true);
-      setError("Укажите адрес вашего VPS-сервера (например https://domain.ru или http://IP)");
-      return;
-    }
-    if (normalizedServer || serverUrl.trim() === "") {
-      setServerUrl(normalizedServer);
-      setApiBaseUrl(normalizedServer);
     }
 
     setLoading(true);
@@ -93,8 +50,6 @@ export function AuthGate({ onSuccess }: AuthGateProps) {
       setLoading(false);
     }
   };
-
-  const activeHostLabel = normalizeServerUrl(serverUrl).replace(/^https?:\/\//i, "");
 
   return (
     <div className="auth-gate">
@@ -142,63 +97,6 @@ export function AuthGate({ onSuccess }: AuthGateProps) {
               onChange={(e) => setDisplayName(e.target.value)}
             />
           </label>
-
-          {!inTelegram && (
-            <button
-              type="button"
-              className="auth-server-toggle"
-              data-testid="auth-server-toggle"
-              onClick={() => setServerPanelOpen((v) => !v)}
-            >
-              <Server size={14} />
-              <span>
-                {activeHostLabel
-                  ? `Сервер: ${activeHostLabel}`
-                  : "Настроить адрес сервера (VPS)"}
-              </span>
-            </button>
-          )}
-
-          {!inTelegram && serverPanelOpen && (
-            <div className="auth-server-box" data-testid="auth-server-box">
-              <label className="auth-field">
-                <span className="auth-label">Адрес VPS сервера</span>
-                <input
-                  type="url"
-                  className="auth-input"
-                  data-testid="auth-server-input"
-                  placeholder="https://chem.example.ru или http://123.45.67.89"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={serverUrl}
-                  onChange={(e) => {
-                    setServerUrl(e.target.value);
-                    setPingStatus("idle");
-                    if (error) setError(null);
-                  }}
-                />
-              </label>
-              <div className="auth-server-row">
-                <button
-                  type="button"
-                  className="mini-chip-btn"
-                  data-testid="auth-server-ping"
-                  disabled={pingStatus === "checking"}
-                  onClick={() => void handleCheckServer()}
-                >
-                  <Wifi size={13} />
-                  <span>{pingStatus === "checking" ? "Проверка…" : "Проверить связь"}</span>
-                </button>
-                {pingStatus === "ok" && (
-                  <span className="auth-ping-badge is-ok">🟢 Сервер отвечает</span>
-                )}
-                {pingStatus === "fail" && (
-                  <span className="auth-ping-badge is-fail">🔴 Нет ответа</span>
-                )}
-              </div>
-            </div>
-          )}
 
           {error && (
             <div className="auth-error" role="alert" data-testid="auth-error">

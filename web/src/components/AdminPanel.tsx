@@ -10,6 +10,7 @@ import {
   Eye,
   KeyRound,
   Library,
+  MessageCircle,
   Pencil,
   Play,
   Plus,
@@ -28,6 +29,7 @@ import {
   LessonStep,
   SectionId,
 } from "../types";
+import { AdminChatPanel } from "./AdminChatPanel";
 import { KeyManager } from "./KeyManager";
 import { ModuleEditor } from "./ModuleEditor";
 import { INORGANIC_GROUPS } from "./ProblemBank";
@@ -40,6 +42,8 @@ interface AdminPanelProps {
   saving: boolean;
   saveError: string | null;
   lastSavedAt: string | null;
+  unreadAdminChats?: number;
+  onUnreadAdminChatsChange?: (n: number) => void;
   onUpdateCurriculum: (next: CurriculumDataset) => void;
   onSaveCourse: () => Promise<void>;
   onPreviewLesson: (lesson: Lesson) => void;
@@ -98,11 +102,13 @@ export function AdminPanel({
   saving,
   saveError,
   lastSavedAt,
+  unreadAdminChats,
+  onUnreadAdminChatsChange,
   onUpdateCurriculum,
   onSaveCourse,
   onPreviewLesson,
 }: AdminPanelProps) {
-  const [subTab, setSubTab] = useState<"courses" | "bank" | "keys">("courses");
+  const [subTab, setSubTab] = useState<"courses" | "bank" | "keys" | "chats">("courses");
   const [trackId, setTrackId] = useState<string>(curriculum.tracks[0]?.id ?? "vsosh_re");
   const [sectionId, setSectionId] = useState<SectionId>(
     curriculum.tracks[0]?.sections[0]?.id ?? "inorganic"
@@ -364,7 +370,7 @@ export function AdminPanel({
           </div>
         </div>
 
-        <div className="admin-subtabs is-three">
+        <div className="admin-subtabs is-four">
           <button
             type="button"
             className={`admin-subtab ${subTab === "courses" ? "is-active" : ""}`}
@@ -392,13 +398,29 @@ export function AdminPanel({
             <KeyRound size={16} />
             <span>Ключи</span>
           </button>
+          <button
+            type="button"
+            className={`admin-subtab ${subTab === "chats" ? "is-active" : ""}`}
+            data-testid="admin-tab-chats"
+            onClick={() => setSubTab("chats")}
+          >
+            <MessageCircle size={16} />
+            <span>Чат</span>
+            {(unreadAdminChats ?? 0) > 0 && (
+              <span className="admin-subtab-badge">
+                {(unreadAdminChats ?? 0) > 99 ? "99+" : unreadAdminChats}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
       {saveError && <div className="auth-error">{saveError}</div>}
       {importMsg && <div className="admin-info-banner">{importMsg}</div>}
 
-      {subTab === "keys" ? (
+      {subTab === "chats" ? (
+        <AdminChatPanel session={session} onUnreadTotalChange={onUnreadAdminChatsChange} />
+      ) : subTab === "keys" ? (
         <KeyManager accessKey={session.code} />
       ) : subTab === "bank" ? (
         editingBankProblem ? (

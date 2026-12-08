@@ -6,7 +6,7 @@ on:
       api_base_url:
         description: "Адрес VPS (например https://chem.example.ru; можно оставить пустым и ввести прямо в приложении)"
         required: false
-        default: ""
+        default: "https://moderately-modern-wasp.cloudpub.ru"
         type: string
 
 jobs:
