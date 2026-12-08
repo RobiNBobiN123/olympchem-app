@@ -28,6 +28,11 @@
   --sec-ink: #2B6B00;
 }
 
+html.is-android-native {
+  --app-safe-top: 0px;
+  --app-safe-bottom: 0px;
+}
+
 .phone-shell[data-section="inorganic"] {
   --sec-accent: #58CC02;
   --sec-dark: #46A302;
