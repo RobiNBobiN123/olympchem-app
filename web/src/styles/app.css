@@ -5282,3 +5282,154 @@ html.is-tg-mini-app .phone-shell {
   align-items: center;
   gap: 6px;
 }
+
+/* ==================== IN-APP APK AUTO-UPDATER ==================== */
+.apk-update-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 95;
+  background: rgba(15, 23, 42, 0.52);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+}
+
+.apk-update-card {
+  width: 100%;
+  background: #FFFFFF;
+  border: 2px solid var(--border-strong);
+  border-radius: 22px;
+  padding: 16px;
+  margin-bottom: var(--app-safe-bottom);
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: modalSlideUp 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.apk-update-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.apk-update-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: #EFF6FF;
+  border: 1.5px solid #BFDBFE;
+  color: #0084FF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.apk-update-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.apk-update-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 18px;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.apk-update-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.apk-update-ver-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #EEFCE3;
+  border: 1px solid #A3E635;
+  color: #2B6B00;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.apk-update-size {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.apk-update-changelog {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: var(--surface-subtle);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+}
+
+.apk-update-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.apk-update-progress-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: #E2E8F0;
+  overflow: hidden;
+}
+
+.apk-update-progress-fill {
+  height: 100%;
+  background: #0084FF;
+  border-radius: 999px;
+  transition: width 140ms ease;
+}
+
+.apk-update-progress-txt {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0369A1;
+  text-align: center;
+}
+
+.apk-update-hint {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #FFFBEB;
+  border: 1.5px solid #FDE68A;
+  color: #92400E;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.apk-update-error {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: #FEF2F2;
+  border: 1.5px solid #FCA5A5;
+  color: #991B1B;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.apk-update-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

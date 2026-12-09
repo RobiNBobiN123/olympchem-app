@@ -16,6 +16,9 @@ const SERVER_DATA_DIR = process.env.SERVER_DATA_DIR
 const KEYS_FILE = path.join(DATA_STORE_DIR, "auth_keys.json");
 const PRESENCE_FILE = path.join(DATA_STORE_DIR, "presence.json");
 const SUPPORT_CHATS_FILE = path.join(DATA_STORE_DIR, "support_chats.json");
+const APK_RELEASES_DIR = path.join(DATA_STORE_DIR, "apk_releases");
+const APK_LATEST_META_FILE = path.join(APK_RELEASES_DIR, "latest.json");
+const APK_LATEST_BIN_FILE = path.join(APK_RELEASES_DIR, "olympchem-latest.apk");
 const MEDIA_SECRET_FILE = path.join(DATA_STORE_DIR, "media_secret.key");
 const CURRICULUM_FILE = path.join(SERVER_DATA_DIR, "curriculum.json");
 const BACKUP_FILE = path.join(DATA_STORE_DIR, "curriculum.backup.json");
@@ -28,6 +31,7 @@ export const ROOT_ADMIN_KEY = (process.env.ROOT_ADMIN_KEY || "KELIF-ROOT-2026-CH
 
 const KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_BODY_BYTES = 20 * 1024 * 1024; // 20 MB
+const MAX_APK_BYTES = 80 * 1024 * 1024; // 80 MB
 const RATE_LIMIT_HOURLY = Math.max(1, Number(process.env.RATE_LIMIT_HOURLY || 45));
 const RATE_LIMIT_DAILY = Math.max(1, Number(process.env.RATE_LIMIT_DAILY || 140));
 const ONLINE_TTL_MS = 2 * 60 * 1000; // 2 minutes
@@ -875,6 +879,94 @@ async function maybeReplyWithDeepSeek(thread) {
   }
 }
 
+function loadLatestApkMeta() {
+  if (!fs.existsSync(APK_LATEST_META_FILE) || !fs.existsSync(APK_LATEST_BIN_FILE)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(APK_LATEST_META_FILE, "utf8"));
+    if (!parsed || typeof parsed !== "object") return null;
+    const versionCode = Number(parsed.versionCode);
+    const versionName = typeof parsed.versionName === "string" ? parsed.versionName.trim() : "";
+    if (!Number.isFinite(versionCode) || versionCode < 1 || !versionName) return null;
+    return {
+      versionCode: Math.floor(versionCode),
+      versionName,
+      changelog: typeof parsed.changelog === "string" ? parsed.changelog : "",
+      mandatory: Boolean(parsed.mandatory),
+      sha256: typeof parsed.sha256 === "string" ? parsed.sha256 : "",
+      sizeBytes: Number(parsed.sizeBytes) || fs.statSync(APK_LATEST_BIN_FILE).size,
+      publishedAt: typeof parsed.publishedAt === "string" ? parsed.publishedAt : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function receiveApkStream(req, tmpFilePath, maxBytes) {
+  return new Promise((resolve, reject) => {
+    ensureDir(path.dirname(tmpFilePath));
+    const ws = fs.createWriteStream(tmpFilePath);
+    const hash = crypto.createHash("sha256");
+    let sizeBytes = 0;
+    const magic = Buffer.alloc(4);
+    let magicLen = 0;
+    let settled = false;
+
+    const cleanupAndReject = (err) => {
+      if (settled) return;
+      settled = true;
+      ws.destroy();
+      try {
+        if (fs.existsSync(tmpFilePath)) fs.rmSync(tmpFilePath, { force: true });
+      } catch {
+        // ignore cleanup error
+      }
+      reject(err);
+    };
+
+    req.on("data", (chunk) => {
+      if (settled) return;
+      sizeBytes += chunk.length;
+      if (sizeBytes > maxBytes) {
+        req.pause();
+        cleanupAndReject(new Error("BODY_TOO_LARGE"));
+        return;
+      }
+      hash.update(chunk);
+      if (magicLen < 4) {
+        const copyLen = Math.min(4 - magicLen, chunk.length);
+        chunk.copy(magic, magicLen, 0, copyLen);
+        magicLen += copyLen;
+      }
+      ws.write(chunk);
+    });
+
+    req.on("end", () => {
+      if (settled) return;
+      ws.end();
+    });
+
+    ws.on("finish", () => {
+      if (settled) return;
+      settled = true;
+      resolve({
+        sizeBytes,
+        sha256: hash.digest("hex"),
+        validZipMagic:
+          magicLen === 4 &&
+          magic[0] === 0x50 &&
+          magic[1] === 0x4b &&
+          magic[2] === 0x03 &&
+          magic[3] === 0x04,
+      });
+    });
+
+    req.on("error", (err) => cleanupAndReject(err));
+    ws.on("error", (err) => cleanupAndReject(err));
+  });
+}
+
 // ==================== MEDIA SIGNING ====================
 
 function signMediaUrl(rawPath) {
@@ -1241,6 +1333,108 @@ export function createApiMiddleware() {
           unreadAdminChats,
           unreadUserChats,
         });
+        return;
+      }
+
+      // APK Self-Update endpoints
+      if (method === "GET" && pathname === "/api/app-update/version") {
+        const meta = loadLatestApkMeta();
+        if (!meta) {
+          sendJson(req, res, 200, { ok: true, available: false });
+          return;
+        }
+        sendJson(req, res, 200, {
+          ok: true,
+          available: true,
+          ...meta,
+          downloadUrl: "/api/app-update/download",
+        });
+        return;
+      }
+
+      if ((method === "GET" || method === "HEAD") && pathname === "/api/app-update/download") {
+        if (!fs.existsSync(APK_LATEST_BIN_FILE)) {
+          sendJson(req, res, 404, { ok: false, error: "APK файл ещё не загружен на сервер" });
+          return;
+        }
+        const stat = fs.statSync(APK_LATEST_BIN_FILE);
+        const meta = loadLatestApkMeta();
+        const safeVer = (meta?.versionName || "latest").replace(/[^a-zA-Z0-9._-]/g, "_");
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/vnd.android.package-archive");
+        res.setHeader("Content-Length", String(stat.size));
+        res.setHeader("Content-Disposition", `attachment; filename="olympchem-v${safeVer}.apk"`);
+        res.setHeader("Cache-Control", "no-store");
+        if (method === "HEAD") {
+          res.end();
+          return;
+        }
+        fs.createReadStream(APK_LATEST_BIN_FILE).pipe(res);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/admin/app-update/upload") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const rawCode = url.searchParams.get("versionCode") || req.headers["x-apk-version-code"] || "";
+        const rawName = url.searchParams.get("versionName") || req.headers["x-apk-version-name"] || "";
+        const rawChangelog = url.searchParams.get("changelog") || req.headers["x-apk-changelog"] || "";
+        const rawMandatory = url.searchParams.get("mandatory") || req.headers["x-apk-mandatory"] || "";
+
+        const versionCode = Number(rawCode);
+        const versionName = typeof rawName === "string" ? rawName.trim().slice(0, 40) : "";
+        if (!Number.isFinite(versionCode) || versionCode < 1 || !versionName) {
+          sendJson(req, res, 400, {
+            ok: false,
+            error: "Укажите корректные параметры versionCode (>= 1) и versionName",
+          });
+          return;
+        }
+
+        ensureDir(APK_RELEASES_DIR);
+        const tmpApkPath = path.join(
+          APK_RELEASES_DIR,
+          `olympchem-upload.${process.pid}.${Date.now()}.tmp`
+        );
+
+        const uploaded = await receiveApkStream(req, tmpApkPath, MAX_APK_BYTES);
+        if (uploaded.sizeBytes < 1024 || !uploaded.validZipMagic) {
+          try {
+            if (fs.existsSync(tmpApkPath)) fs.rmSync(tmpApkPath, { force: true });
+          } catch {
+            // ignore
+          }
+          sendJson(req, res, 400, {
+            ok: false,
+            error: "Загруженный файл не является корректным APK (ZIP-архивом)",
+          });
+          return;
+        }
+
+        try {
+          fs.renameSync(tmpApkPath, APK_LATEST_BIN_FILE);
+        } catch {
+          fs.copyFileSync(tmpApkPath, APK_LATEST_BIN_FILE);
+          try {
+            fs.rmSync(tmpApkPath, { force: true });
+          } catch {
+            // ignore
+          }
+        }
+
+        const release = {
+          versionCode: Math.floor(versionCode),
+          versionName,
+          changelog: String(rawChangelog || "").trim().slice(0, 600),
+          mandatory: rawMandatory === "1" || rawMandatory === "true",
+          sha256: uploaded.sha256,
+          sizeBytes: uploaded.sizeBytes,
+          publishedAt: new Date().toISOString(),
+        };
+        writeFileAtomic(APK_LATEST_META_FILE, JSON.stringify(release, null, 2));
+
+        sendJson(req, res, 200, { ok: true, release });
         return;
       }
 

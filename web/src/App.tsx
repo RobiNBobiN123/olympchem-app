@@ -15,6 +15,7 @@ import {
   verifySessionKey,
 } from "./api";
 import { AdminPanel } from "./components/AdminPanel";
+import { AppUpdateBanner } from "./components/AppUpdateBanner";
 import { AuthGate } from "./components/AuthGate";
 import { LessonModal } from "./components/LessonModal";
 import { ProblemBank } from "./components/ProblemBank";
@@ -619,6 +620,7 @@ export function App() {
       <div className="app-viewport">
         <div className="phone-shell" data-section="inorganic">
           <AuthGate onSuccess={handleLoginSuccess} />
+          <AppUpdateBanner />
         </div>
       </div>
     );
@@ -659,6 +661,7 @@ export function App() {
               )}
             </div>
           </div>
+          <AppUpdateBanner />
         </div>
       </div>
     );
@@ -916,6 +919,8 @@ export function App() {
             onUnreadChange={setUnreadUserChats}
           />
         )}
+
+        <AppUpdateBanner />
       </div>
     </div>
   );

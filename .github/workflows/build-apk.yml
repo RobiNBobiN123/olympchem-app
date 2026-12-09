@@ -3,11 +3,31 @@ name: Build Android APK
 on:
   workflow_dispatch:
     inputs:
+      version_name:
+        description: "Версия приложения (например 1.2.0)"
+        required: false
+        default: "1.1.0"
+        type: string
+      changelog:
+        description: "Что нового (увидят ученики в окне обновления)"
+        required: false
+        default: "Исправления и улучшения"
+        type: string
+      mandatory:
+        description: "Обязательное обновление (нельзя закрыть)"
+        required: false
+        default: false
+        type: boolean
       api_base_url:
-        description: "Адрес VPS (например https://chem.example.ru; можно оставить пустым и ввести прямо в приложении)"
+        description: "Адрес VPS сервера"
         required: false
         default: "https://moderately-modern-wasp.cloudpub.ru"
         type: string
+      publish_to_vps:
+        description: "Автоматически выложить APK на VPS для автообновления"
+        required: false
+        default: true
+        type: boolean
 
 jobs:
   build-apk:
@@ -36,7 +56,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build thin web shell
+      - name: Build web assets for APK
         env:
           INPUT_API_URL: ${{ inputs.api_base_url }}
         run: |
@@ -58,12 +78,75 @@ jobs:
             "$SDK_MGR" "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null
           fi
 
-      - name: Build Debug APK
+      - name: Build APK (Signed Release or Debug Fallback)
         working-directory: web/android
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+        env:
+          KEYSTORE_B64: ${{ secrets.APK_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          chmod +x gradlew
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="${INPUT_VERSION_NAME:-1.1.0}"
+          echo "APK_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APK_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > /tmp/olympchem-release.jks
+            export ANDROID_KEYSTORE_PATH=/tmp/olympchem-release.jks
+            export ANDROID_KEYSTORE_PASSWORD="$KEYSTORE_PASS"
+            export ANDROID_KEY_ALIAS="${KEY_ALIAS:-olympchem}"
+            export ANDROID_KEY_PASSWORD="$KEYSTORE_PASS"
+            ./gradlew assembleRelease \
+              -PappVersionCode="$VERSION_CODE" \
+              -PappVersionName="$VERSION_NAME" \
+              --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../olympchem-latest.apk
+            rm -f /tmp/olympchem-release.jks
+            echo "Built SIGNED release APK v$VERSION_NAME ($VERSION_CODE)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            ./gradlew assembleDebug \
+              -PappVersionCode="$VERSION_CODE" \
+              -PappVersionName="$VERSION_NAME" \
+              --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../olympchem-latest.apk
+            echo "⚠️ Секрет APK_KEYSTORE_BASE64 не задан — собран debug APK v$VERSION_NAME ($VERSION_CODE). Для единой подписи автообновлений добавьте APK_KEYSTORE_BASE64 и APK_KEYSTORE_PASSWORD в Secrets." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: olympchem-apk
-          path: web/android/app/build/outputs/apk/debug/app-debug.apk
+          path: web/olympchem-latest.apk
+
+      - name: Publish APK to VPS for in-app auto-update
+        if: ${{ inputs.publish_to_vps }}
+        env:
+          VPS_KEY: ${{ secrets.VPS_ROOT_ADMIN_KEY }}
+          BASE_URL: ${{ inputs.api_base_url }}
+          CHANGELOG: ${{ inputs.changelog }}
+          MANDATORY: ${{ inputs.mandatory }}
+        run: |
+          if [ -z "$VPS_KEY" ]; then
+            echo "⚠️ Секрет VPS_ROOT_ADMIN_KEY не задан — авто-публикация на VPS пропущена. Добавьте секрет VPS_ROOT_ADMIN_KEY в настройках репозитория." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          UPLOAD_URL=$(python3 -c '
+          import os, urllib.parse
+          base = os.environ["BASE_URL"].rstrip("/")
+          params = {
+              "versionCode": os.environ["APK_VERSION_CODE"],
+              "versionName": os.environ["APK_VERSION_NAME"],
+              "changelog": os.environ.get("CHANGELOG", ""),
+              "mandatory": "1" if os.environ.get("MANDATORY") == "true" else "0",
+          }
+          print(f"{base}/api/admin/app-update/upload?{urllib.parse.urlencode(params)}")
+          ')
+
+          curl --fail-with-body -sS -X POST "$UPLOAD_URL" \
+            -H "X-Access-Key: $VPS_KEY" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary @olympchem-latest.apk
+          echo "✅ APK v$APK_VERSION_NAME ($APK_VERSION_CODE) успешно опубликован на VPS для автообновления!" >> "$GITHUB_STEP_SUMMARY"
