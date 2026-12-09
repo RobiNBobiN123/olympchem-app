@@ -29,6 +29,12 @@ interface LessonModalProps {
   previewMode?: boolean;
   onCompleteStep: (lessonId: string, stepIndex: number) => void;
   onCompleteAllSteps?: (lessonId: string, totalSteps: number) => void;
+  onStepChange?: (info: {
+    stepIndex: number;
+    totalSteps: number;
+    stepTitle: string;
+    testOutMode: boolean;
+  }) => void;
   onClose: () => void;
 }
 
@@ -55,6 +61,7 @@ export function LessonModal({
   previewMode = false,
   onCompleteStep,
   onCompleteAllSteps,
+  onStepChange,
   onClose,
 }: LessonModalProps) {
   const totalSteps = lesson.steps.length;
@@ -113,6 +120,18 @@ export function LessonModal({
 
   const activeRealIdx = testOutMode ? (testOutIndices[testOutPos] ?? 0) : stepIdx;
   const activeStep = lesson.steps[activeRealIdx];
+
+  const onStepChangeRef = useRef(onStepChange);
+  onStepChangeRef.current = onStepChange;
+
+  useEffect(() => {
+    onStepChangeRef.current?.({
+      stepIndex: activeRealIdx,
+      totalSteps,
+      stepTitle: activeStep?.title || "",
+      testOutMode,
+    });
+  }, [lesson.id, activeRealIdx, totalSteps, activeStep?.title, testOutMode]);
   const completedSet = new Set(initialCompletedSteps);
   const emptyAnswer: StepAnswerState = {
     selectedOpt: null,

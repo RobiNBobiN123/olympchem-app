@@ -1,12 +1,13 @@
 import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Send, UserCheck, X, Zap } from "lucide-react";
 import { fetchMyChat, markMyChatRead, sendMyChatMessage } from "../api";
-import { AuthSession, ChatMessage, ChatQuotaInfo } from "../types";
-import { ChemRichText } from "./ChemRichText";
+import { AuthSession, ChatContextMeta, ChatMessage, ChatQuotaInfo } from "../types";
+import { ChatRichText } from "./ChatRichText";
 
 export interface SupportChatWidgetProps {
   session: AuthSession;
   contextLabel: string;
+  contextMeta?: ChatContextMeta;
   unreadCount: number;
   insideModal?: boolean;
   onUnreadChange: (nextCount: number) => void;
@@ -47,6 +48,7 @@ function MessengerBubbleIcon({ size = 48 }: { size?: number }) {
 export function SupportChatWidget({
   session,
   contextLabel,
+  contextMeta,
   unreadCount,
   insideModal,
   onUnreadChange,
@@ -186,7 +188,8 @@ export function SupportChatWidget({
         session.code,
         text,
         trimmedContext || undefined,
-        useEscalate
+        useEscalate,
+        contextMeta
       );
       if (!res.ok) {
         setMessages((prev) => prev.filter((m) => m.id !== optId));
@@ -218,6 +221,7 @@ export function SupportChatWidget({
     session.code,
     session.displayName,
     trimmedContext,
+    contextMeta,
     escalateNext,
     loadChat,
   ]);
@@ -341,7 +345,7 @@ export function SupportChatWidget({
                         <div className="chat-msg-context">📍 {m.context}</div>
                       )}
                       <div className="chat-msg-text">
-                        <ChemRichText text={m.text} />
+                        <ChatRichText text={m.text} />
                       </div>
                     </div>
                   );

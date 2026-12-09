@@ -5652,3 +5652,27 @@ html.is-tg-mini-app .phone-shell {
   border: 1.5px solid #FCA5A5;
   color: #991B1B;
 }
+
+.chat-mol-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+
+.chat-mol-card {
+  background: #FFFFFF;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+  color: var(--ink);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.chat-mol-card .molecule-card {
+  border: none;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}

@@ -26,7 +26,7 @@ import {
   ChatMessage,
   SupportChatThread,
 } from "../types";
-import { ChemRichText } from "./ChemRichText";
+import { ChatRichText } from "./ChatRichText";
 
 export interface AdminChatPanelProps {
   session: AuthSession;
@@ -669,7 +669,7 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                       <div className="chat-msg-context">📍 {m.context}</div>
                     )}
                     <div className="chat-msg-text">
-                      <ChemRichText text={m.text} />
+                      <ChatRichText text={m.text} />
                     </div>
                   </div>
                 );

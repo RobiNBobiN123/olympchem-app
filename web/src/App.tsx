@@ -45,6 +45,7 @@ import {
   AuthSession,
   BankProblem,
   CatalogDataset,
+  ChatContextMeta,
   CurriculumDataset,
   GradeLevel,
   KeyProgressSummary,
@@ -83,6 +84,12 @@ export function App() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [contentNotice, setContentNotice] = useState<string | null>(null);
   const [bankActivityLabel, setBankActivityLabel] = useState<string | null>(null);
+  const [activeStepInfo, setActiveStepInfo] = useState<{
+    stepIndex: number;
+    totalSteps: number;
+    stepTitle: string;
+    testOutMode: boolean;
+  } | null>(null);
 
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [savingCourse, setSavingCourse] = useState(false);
@@ -278,7 +285,15 @@ export function App() {
 
   const currentActivity = useMemo(() => {
     if (previewLesson) return `Предпросмотр: ${previewLesson.title}`;
-    if (activeLesson) return `Модуль: ${activeLesson.title}`;
+    if (activeLesson) {
+      if (activeStepInfo) {
+        const sNum = activeStepInfo.stepIndex + 1;
+        const sTot = activeStepInfo.totalSteps || activeLesson.steps.length;
+        const titlePart = activeStepInfo.stepTitle ? `: ${activeStepInfo.stepTitle}` : "";
+        return `Модуль: ${activeLesson.title} · Шаг ${sNum}/${sTot}${titlePart}`;
+      }
+      return `Модуль: ${activeLesson.title}`;
+    }
     if (activeBankProblem) return `Быстрая задача: ${activeBankProblem.title}`;
     if (activeTab === "bank") return bankActivityLabel || "Банк задач";
     if (activeTab === "traps") return "Колода ловушек";
@@ -288,11 +303,41 @@ export function App() {
   }, [
     previewLesson,
     activeLesson,
+    activeStepInfo,
     activeBankProblem,
     activeTab,
     bankActivityLabel,
     activeSection,
   ]);
+
+  const chatContextMeta = useMemo<ChatContextMeta | undefined>(() => {
+    if (activeLesson) {
+      return {
+        kind: "lesson",
+        lessonId: activeLesson.id,
+        stepIndex: activeStepInfo?.stepIndex ?? 0,
+        totalSteps: activeStepInfo?.totalSteps ?? activeLesson.steps.length,
+        stepTitle: activeStepInfo?.stepTitle,
+        testOutMode: Boolean(activeStepInfo?.testOutMode),
+      };
+    }
+    if (activeBankProblem) {
+      return {
+        kind: "quick_problem",
+        problemId: activeBankProblem.id,
+      };
+    }
+    if (activeTab === "bank" && bankActivityLabel) {
+      const m = bankActivityLabel.match(/^Реальная #(\d+):/);
+      if (m) {
+        return {
+          kind: "real_problem",
+          realProblemId: Number(m[1]),
+        };
+      }
+    }
+    return undefined;
+  }, [activeLesson, activeStepInfo, activeBankProblem, activeTab, bankActivityLabel]);
 
   const latestPingRef = useRef({
     activity: currentActivity,
@@ -566,6 +611,12 @@ export function App() {
   }, [session]);
 
   const isModalOpen = Boolean(previewLesson || activeBankProblem || activeLesson);
+
+  useEffect(() => {
+    if (!isModalOpen) {
+      setActiveStepInfo(null);
+    }
+  }, [isModalOpen]);
 
   useEffect(() => {
     setTelegramHeaderColor(isModalOpen ? "#2C1259" : "#FFFFFF");
@@ -889,6 +940,7 @@ export function App() {
             previewMode={Boolean(previewLesson)}
             onCompleteStep={handleCompleteStep}
             onCompleteAllSteps={handleCompleteAllSteps}
+            onStepChange={setActiveStepInfo}
             onClose={() => {
               setPreviewLesson(null);
               setActiveBankProblem(null);
@@ -914,6 +966,7 @@ export function App() {
           <SupportChatWidget
             session={session}
             contextLabel={currentActivity}
+            contextMeta={chatContextMeta}
             unreadCount={unreadUserChats}
             insideModal={isModalOpen}
             onUnreadChange={setUnreadUserChats}

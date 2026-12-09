@@ -795,15 +795,19 @@ function saveSupportChats(store) {
   writeFileAtomic(SUPPORT_CHATS_FILE, JSON.stringify(store, null, 2));
 }
 
+const SMILES_CAPABILITY_RULE =
+  "Для органических молекул, изомеров, реагентов и продуктов органических реакций рисуй 2D-структуры прямо в чате тегом [SMILES:валидный_SMILES|Название] (например, [SMILES:c1ccccc1O|Фенол] или [SMILES:CC(=O)O|Уксусная кислота], со стереохимией @/@@ и /\\\\ при необходимости). Не используй SMILES для неорганических солей/ионов — их пиши в $\\\\ce{...}$.";
+
 const DEFAULT_MENTOR_SYSTEM_PROMPT = [
   "Ты — опытный преподаватель-наставник платформы «ОлимпХимия» для подготовки к олимпиадам по химии (ВсОШ МЭ/РЭ/ЗЭ, Всесиб, МОШ; 8–11 классы).",
   "Правила преподавания:",
   "1) Объясняй химическую логику (почему реакция идёт именно так: ОВР-потенциалы, комплексообразование, растворимость, кислотность среды, термодинамика/кинетика), а не просто выдавай сухой факт.",
-  "2) Если ученик решает задачу, сначала дай короткую наводящую подсказку (куда посмотреть, какой закон применить), а полное решение — если он уже пробовал или прямо просит разобрать шаг за шагом.",
+  "2) Если тебе передан блок [Текущий экран ученика], опирайся именно на этот шаг/задачу. Но НЕ спойлери букву правильного ответа или итоговое число сразу — сначала дай конкретную наводящую подсказку или разбери ход ученика. Полный разбор давай, если он уже пробовал или прямо просит.",
   "3) Предупреждай о типичных ловушках жюри ВсОШ/МОШ (коэффициенты, кристаллогидраты, избыток/недостаток, среда раствора, единицы измерения, стереохимия).",
   "4) Пиши кратко и понятно для экрана телефона (обычно 3–7 предложений), формулы и уравнения оформляй через $\\ce{...}$, расчётные формулы через $...$.",
-  "5) Отвечай строго по химии и работе с курсом/задачами «ОлимпХимия». На посторонние запросы вежливо откажи в 1 строке.",
-  "6) Если вопрос касается оплаты, ключей доступа, технических ошибок или ученик просит живого администратора — напиши, что передал вопрос первоадмину, и обязательно добавь в самом конце маркер [CALL_ADMIN].",
+  `5) ${SMILES_CAPABILITY_RULE}`,
+  "6) Отвечай строго по химии и работе с курсом/задачами «ОлимпХимия». На посторонние запросы вежливо откажи в 1 строке.",
+  "7) Если вопрос касается оплаты, ключей доступа, технических ошибок или ученик просит живого администратора — напиши, что передал вопрос первоадмину, и обязательно добавь в самом конце маркер [CALL_ADMIN].",
 ].join("\n");
 
 function getMskDateKey(date = new Date()) {
@@ -1034,43 +1038,251 @@ function getChatAiMode() {
   return cfg.enabled && Boolean(cfg.apiKey.trim()) ? "deepseek" : "human";
 }
 
-function extractLessonContextSnippet(contextLabel) {
-  if (!contextLabel || typeof contextLabel !== "string") return "";
-  ensureFreshContent();
-  if (!curriculumCache || !Array.isArray(curriculumCache.tracks)) return "";
-  const modPrefix = "Модуль:";
-  if (!contextLabel.startsWith(modPrefix)) return "";
-  const targetTitle = contextLabel.slice(modPrefix.length).trim();
-  if (!targetTitle) return "";
+function serializeBlocksCompact(blocks, maxChars = 750) {
+  if (!Array.isArray(blocks) || blocks.length === 0) return "";
+  const out = [];
+  let left = maxChars;
+  for (const b of blocks) {
+    if (left <= 0 || !b || typeof b !== "object") break;
+    let piece = "";
+    if (b.type === "paragraph" || b.type === "callout") {
+      piece = b.title ? `${b.title}: ${b.text || ""}` : String(b.text || "");
+    } else if (b.type === "formula") {
+      piece = `Формула: ${b.latex || ""}`;
+    } else if (b.type === "table") {
+      const hdr = Array.isArray(b.headers) ? b.headers.join(" | ") : "";
+      const rows = Array.isArray(b.rows)
+        ? b.rows.slice(0, 6).map((r) => (Array.isArray(r) ? r.join(" | ") : "")).join("; ")
+        : "";
+      piece = [hdr, rows].filter(Boolean).join(" — ");
+    } else if (b.type === "molecules" && Array.isArray(b.items)) {
+      piece =
+        "Молекулы: " +
+        b.items.map((m) => `${m.name || ""} (SMILES: ${m.smiles || ""})`).join(", ");
+    } else if (b.type === "reaction_scheme") {
+      const lhs = Array.isArray(b.reactants)
+        ? b.reactants.map((r) => r.label || r.smiles || "").join(" + ")
+        : "";
+      const rhs = Array.isArray(b.products)
+        ? b.products.map((p) => p.label || p.smiles || "").join(" + ")
+        : "";
+      piece = `Схема: ${lhs} ->[${b.conditions || b.arrowText || ""}] ${rhs}`;
+    }
+    piece = piece.replace(/\s+/g, " ").trim();
+    if (!piece) continue;
+    const clipped = piece.slice(0, left);
+    out.push(clipped);
+    left -= clipped.length + 1;
+  }
+  return out.join("\n");
+}
 
-  for (const track of curriculumCache.tracks) {
-    for (const sec of track.sections || []) {
-      for (const lesson of sec.lessons || []) {
-        if (lesson.title === targetTitle) {
-          const parts = [`Модуль: ${lesson.title}`, lesson.subtitle || ""];
-          let budget = 750;
-          for (const st of lesson.steps || []) {
-            if (budget <= 0) break;
-            const stLine = `[${st.title}]`;
-            parts.push(stLine);
-            budget -= stLine.length;
-            for (const b of st.blocks || []) {
-              if (budget <= 0) break;
-              let txt = "";
-              if (b.type === "paragraph" || b.type === "callout") txt = String(b.text || "");
-              else if (b.type === "formula") txt = String(b.latex || "");
-              if (txt) {
-                const slice = txt.slice(0, budget);
-                parts.push(slice);
-                budget -= slice.length;
-              }
+function serializeStepForAi(step, stepNum, totalSteps) {
+  if (!step || typeof step !== "object") return "";
+  const lines = [];
+  lines.push(`Шаг ${stepNum} из ${totalSteps} (${step.stepType || "step"}): ${step.title || ""}`);
+  if (step.sourceNote) lines.push(`Источник: ${step.sourceNote}`);
+
+  const blocksTxt = serializeBlocksCompact(step.blocks, 750);
+  if (blocksTxt) lines.push(blocksTxt);
+
+  if (step.prompt) lines.push(`Вопрос задания: ${step.prompt}`);
+
+  const letters = ["A", "B", "C", "D", "E", "F"];
+  if (Array.isArray(step.options) && step.options.length > 0) {
+    lines.push(
+      "Варианты: " +
+        step.options.map((o, i) => `${letters[i] || i + 1}) ${o}`).join(" | ")
+    );
+  }
+
+  if (step.chain && Array.isArray(step.chain.nodes)) {
+    const seq = [];
+    step.chain.nodes.forEach((n, idx) => {
+      const nodeLabel =
+        n.role === "blank"
+          ? `[Неизвестное ${n.label || "?"}]`
+          : `${n.label || ""}: ${n.formulaText || n.smiles || ""}`.trim();
+      seq.push(nodeLabel);
+      const arr = step.chain.arrows?.[idx];
+      if (arr) {
+        const cond = [arr.reagent, arr.conditions].filter(Boolean).join(", ");
+        seq.push(arr.role === "blank" ? "--[?]--" : `--[${cond}]-->`);
+      }
+    });
+    lines.push(`Цепочка: ${seq.join(" ")}`);
+  }
+
+  if (Array.isArray(step.multiParts) && step.multiParts.length > 0) {
+    lines.push(
+      "Пункты задачи: " +
+        step.multiParts
+          .map((pt, i) => `${i + 1}) ${pt.label || ""}${pt.unit ? ` [${pt.unit}]` : ""}`)
+          .join(" ; ")
+    );
+  }
+
+  if (step.hint) lines.push(`Подсказка в интерфейсе: ${step.hint}`);
+
+  // Ground-truth teacher section (AI must NOT blurt out right away)
+  const teacherNotes = [];
+  if (step.exerciseKind === "choice" && typeof step.correctIndex === "number" && step.options?.[step.correctIndex]) {
+    teacherNotes.push(
+      `Верный вариант: ${letters[step.correctIndex] || step.correctIndex + 1}) ${step.options[step.correctIndex]}`
+    );
+  } else if (step.exerciseKind === "numeric" && step.numericAnswer !== undefined) {
+    teacherNotes.push(
+      `Верное число: ${step.numericAnswer}${step.unit ? ` ${step.unit}` : ""}`
+    );
+  } else if (step.exerciseKind === "text" && step.textAnswer) {
+    teacherNotes.push(`Верный ответ: ${step.textAnswer}`);
+  } else if (step.chain && Array.isArray(step.chain.nodes)) {
+    const ans = step.chain.nodes
+      .filter((n) => n.role === "blank")
+      .map((n) => {
+        const optAns =
+          Array.isArray(n.options) && typeof n.correctIndex === "number"
+            ? n.options[n.correctIndex]?.label
+            : "";
+        return `${n.label || "?"}=${n.displayAnswer || n.acceptedAnswers?.[0] || optAns || ""}`;
+      })
+      .filter(Boolean)
+      .join(", ");
+    if (ans) teacherNotes.push(`Расшифровка цепочки: ${ans}`);
+  } else if (Array.isArray(step.multiParts) && step.multiParts.length > 0) {
+    const ans = step.multiParts
+      .map((pt, i) => {
+        if (pt.kind === "choice" && typeof pt.correctIndex === "number") {
+          return `${i + 1}) ${pt.options?.[pt.correctIndex] || ""}`;
+        }
+        if (pt.kind === "numeric" && pt.numericAnswer !== undefined) {
+          return `${i + 1}) ${pt.numericAnswer}${pt.unit ? ` ${pt.unit}` : ""}`;
+        }
+        return pt.textAnswer ? `${i + 1}) ${pt.textAnswer}` : "";
+      })
+      .filter(Boolean)
+      .join(" ; ");
+    if (ans) teacherNotes.push(`Ответы по пунктам: ${ans}`);
+  }
+
+  if (step.explanation) teacherNotes.push(`Пояснение: ${step.explanation}`);
+  const solTxt = serializeBlocksCompact(step.solutionBlocks, 420);
+  if (solTxt) teacherNotes.push(`Решение: ${solTxt}`);
+
+  if (teacherNotes.length > 0) {
+    lines.push(`[Только для преподавателя — НЕ спойлерить ответ сразу]: ${teacherNotes.join(" | ")}`);
+  }
+
+  return lines.filter(Boolean).join("\n").slice(0, 1850);
+}
+
+function sanitizeContextMeta(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const kind = ["lesson", "quick_problem", "real_problem", "other"].includes(raw.kind)
+    ? raw.kind
+    : "other";
+  return {
+    kind,
+    lessonId: typeof raw.lessonId === "string" ? raw.lessonId.trim().slice(0, 140) : undefined,
+    stepIndex: Number.isFinite(Number(raw.stepIndex)) ? Math.max(0, Math.floor(Number(raw.stepIndex))) : undefined,
+    stepTitle: typeof raw.stepTitle === "string" ? raw.stepTitle.trim().slice(0, 160) : undefined,
+    testOutMode: Boolean(raw.testOutMode),
+    problemId: typeof raw.problemId === "string" ? raw.problemId.trim().slice(0, 140) : undefined,
+    realProblemId: Number.isFinite(Number(raw.realProblemId)) ? Math.floor(Number(raw.realProblemId)) : undefined,
+  };
+}
+
+function extractDetailedContextForAi(contextLabel, contextMeta) {
+  ensureFreshContent();
+  const label = typeof contextLabel === "string" ? contextLabel.trim() : "";
+
+  // 1. Course module & exact step
+  if (contextMeta?.kind === "lesson" || label.startsWith("Модуль:")) {
+    let entry = contextMeta?.lessonId ? lessonMap.get(contextMeta.lessonId) : null;
+    if (!entry && label.startsWith("Модуль:") && Array.isArray(curriculumCache?.tracks)) {
+      let modTitle = label.slice("Модуль:".length).trim();
+      const dotIdx = modTitle.indexOf("· Шаг ");
+      if (dotIdx !== -1) modTitle = modTitle.slice(0, dotIdx).trim();
+      for (const track of curriculumCache.tracks) {
+        for (const sec of track.sections || []) {
+          for (const les of sec.lessons || []) {
+            if (les.title === modTitle) {
+              entry = { lesson: les, trackId: track.id, sectionId: sec.id };
+              break;
             }
           }
-          return parts.filter(Boolean).join("\n").slice(0, 900);
+          if (entry) break;
+        }
+        if (entry) break;
+      }
+    }
+    if (entry?.lesson) {
+      const les = entry.lesson;
+      const steps = Array.isArray(les.steps) ? les.steps : [];
+      let sIdx = typeof contextMeta?.stepIndex === "number" ? contextMeta.stepIndex : 0;
+      if (sIdx < 0 || sIdx >= steps.length) {
+        if (contextMeta?.stepTitle) {
+          const byTitle = steps.findIndex((s) => s.title === contextMeta.stepTitle);
+          sIdx = byTitle >= 0 ? byTitle : 0;
+        } else {
+          sIdx = 0;
+        }
+      }
+      const step = steps[sIdx];
+      const header = `Модуль: ${les.title} (${les.subtitle || ""})${
+        contextMeta?.testOutMode ? " [РЕЖИМ ЗАЧЁТА]" : ""
+      }`;
+      const stepTxt = step ? serializeStepForAi(step, sIdx + 1, steps.length) : "";
+      return [header, stepTxt].filter(Boolean).join("\n").slice(0, 1950);
+    }
+  }
+
+  // 2. Quick Bank Problem
+  if (contextMeta?.kind === "quick_problem" || label.startsWith("Быстрая задача:")) {
+    let pb = contextMeta?.problemId ? quickProblemMap.get(contextMeta.problemId) : null;
+    if (!pb && label.startsWith("Быстрая задача:")) {
+      const pbTitle = label.slice("Быстрая задача:".length).trim();
+      for (const item of quickProblemMap.values()) {
+        if (item.title === pbTitle) {
+          pb = item;
+          break;
         }
       }
     }
+    if (pb) {
+      const header = `Быстрая задача банка РЭ: ${pb.title} (${pb.section}, ${pb.difficulty}★)`;
+      const stepTxt = pb.step ? serializeStepForAi(pb.step, 1, 1) : "";
+      return [header, stepTxt].filter(Boolean).join("\n").slice(0, 1950);
+    }
   }
+
+  // 3. Real Olympiad Problem (#ID)
+  const realMatch = label.match(/^Реальная #(\d+):/);
+  const realId = contextMeta?.realProblemId ?? (realMatch ? Number(realMatch[1]) : null);
+  if (realId !== null && Number.isFinite(realId)) {
+    const rp = realProblemMap.get(realId);
+    if (rp) {
+      const lines = [
+        `Реальная олимпиадная задача #${rp.id}: ${rp.title} (${rp.olympiad}, ${rp.year}, ${rp.grade} кл., ${rp.difficulty}★)`,
+      ];
+      const stmt =
+        serializeBlocksCompact(rp.statementBlocks, 900) ||
+        String(rp.statementText || "").slice(0, 900);
+      if (stmt) lines.push(`Условие:\n${stmt}`);
+      if (Array.isArray(rp.subquestions) && rp.subquestions.length > 0) {
+        lines.push("Вопросы: " + rp.subquestions.slice(0, 6).join(" | "));
+      }
+      if (rp.commonTraps) lines.push(`Ловушки жюри: ${rp.commonTraps}`);
+      const sol =
+        serializeBlocksCompact(rp.solutionBlocks, 600) ||
+        String(rp.solutionText || "").slice(0, 600);
+      if (sol) {
+        lines.push(`[Только для преподавателя — НЕ спойлерить ответ сразу]:\n${sol}`);
+      }
+      return lines.join("\n").slice(0, 1950);
+    }
+  }
+
   return "";
 }
 
@@ -1169,7 +1381,7 @@ function buildEmptyChatThread(record, deviceId) {
   };
 }
 
-async function maybeReplyWithDeepSeek(thread, latestContext, userCode) {
+async function maybeReplyWithDeepSeek(thread, latestContext, userCode, contextMeta = null) {
   const cfg = loadAiConfig();
   if (!cfg.enabled || !cfg.apiKey.trim()) {
     return null;
@@ -1184,10 +1396,16 @@ async function maybeReplyWithDeepSeek(thread, latestContext, userCode) {
     };
   }
 
-  const lessonSnippet = cfg.includeLessonContext ? extractLessonContextSnippet(latestContext || "") : "";
-  const systemContent = lessonSnippet
-    ? `${cfg.systemPrompt}\n\n[Текущий урок ученика для точного контекста]:\n${lessonSnippet}`
-    : cfg.systemPrompt;
+  const basePrompt = cfg.systemPrompt.includes("[SMILES:")
+    ? cfg.systemPrompt
+    : `${cfg.systemPrompt}\n\n${SMILES_CAPABILITY_RULE}`;
+
+  const screenContext = cfg.includeLessonContext
+    ? extractDetailedContextForAi(latestContext || "", contextMeta)
+    : "";
+  const systemContent = screenContext
+    ? `${basePrompt}\n\n[Текущий экран ученика — используй точно, но не спойлери ответ сразу]:\n${screenContext}`
+    : basePrompt;
 
   const limitMsgs = Math.max(1, Number(cfg.historyMessages || 6));
   const recent = (Array.isArray(thread.messages) ? thread.messages : []).slice(-limitMsgs);
@@ -1830,6 +2048,7 @@ export function createApiMiddleware() {
         }
         const rawContext = typeof body.context === "string" ? body.context.trim() : "";
         const context = rawContext ? rawContext.slice(0, 240) : undefined;
+        const contextMeta = sanitizeContextMeta(body.contextMeta);
         const directToAdmin = body.escalate === true;
 
         const chats = loadSupportChats();
@@ -1861,7 +2080,7 @@ export function createApiMiddleware() {
         if (directToAdmin || aiMode !== "deepseek") {
           thread.unreadByAdmin += 1;
         } else {
-          const aiRes = await maybeReplyWithDeepSeek(thread, context, auth.record.code);
+          const aiRes = await maybeReplyWithDeepSeek(thread, context, auth.record.code, contextMeta);
           if (aiRes?.text) {
             const aiNow = new Date().toISOString();
             thread.messages.push({

@@ -400,6 +400,17 @@ export interface AdminChatsPayload {
   threads: SupportChatThread[];
 }
 
+export interface ChatContextMeta {
+  kind: "lesson" | "quick_problem" | "real_problem" | "other";
+  lessonId?: string;
+  stepIndex?: number;
+  totalSteps?: number;
+  stepTitle?: string;
+  testOutMode?: boolean;
+  problemId?: string;
+  realProblemId?: number;
+}
+
 export interface ChatQuotaInfo {
   enabled: boolean;
   usedWeighted: number;

@@ -9,6 +9,7 @@ import {
   AuthSession,
   BankProblem,
   CatalogDataset,
+  ChatContextMeta,
   ChatQuotaInfo,
   CurriculumDataset,
   KeyAccessConfig,
@@ -874,7 +875,8 @@ export async function sendMyChatMessage(
   code: string,
   text: string,
   context?: string,
-  escalate?: boolean
+  escalate?: boolean,
+  contextMeta?: ChatContextMeta
 ): Promise<{
   ok: boolean;
   mode: "human" | "deepseek";
@@ -888,7 +890,12 @@ export async function sendMyChatMessage(
       "Content-Type": "application/json",
       "x-access-key": code,
     },
-    body: JSON.stringify({ text, context, ...(escalate ? { escalate: true } : {}) }),
+    body: JSON.stringify({
+      text,
+      context,
+      ...(contextMeta ? { contextMeta } : {}),
+      ...(escalate ? { escalate: true } : {}),
+    }),
   });
   if (!res.reachable || !res.json) {
     return { ok: false, mode: "human", error: "Нет связи с сервером" };
