@@ -284,15 +284,16 @@ export function App() {
   }, [state.completedSteps, state.solvedBankIds, state.solvedRealIds, state.masteredTraps.length]);
 
   const currentActivity = useMemo(() => {
-    if (previewLesson) return `Предпросмотр: ${previewLesson.title}`;
-    if (activeLesson) {
+    const modalLes = previewLesson ?? activeLesson;
+    if (modalLes) {
+      const prefix = previewLesson ? "Предпросмотр" : "Модуль";
       if (activeStepInfo) {
         const sNum = activeStepInfo.stepIndex + 1;
-        const sTot = activeStepInfo.totalSteps || activeLesson.steps.length;
+        const sTot = activeStepInfo.totalSteps || modalLes.steps.length;
         const titlePart = activeStepInfo.stepTitle ? `: ${activeStepInfo.stepTitle}` : "";
-        return `Модуль: ${activeLesson.title} · Шаг ${sNum}/${sTot}${titlePart}`;
+        return `${prefix}: ${modalLes.title} · Шаг ${sNum}/${sTot}${titlePart}`;
       }
-      return `Модуль: ${activeLesson.title}`;
+      return `${prefix}: ${modalLes.title}`;
     }
     if (activeBankProblem) return `Быстрая задача: ${activeBankProblem.title}`;
     if (activeTab === "bank") return bankActivityLabel || "Банк задач";
@@ -311,12 +312,13 @@ export function App() {
   ]);
 
   const chatContextMeta = useMemo<ChatContextMeta | undefined>(() => {
-    if (activeLesson) {
+    const modalLes = previewLesson ?? activeLesson;
+    if (modalLes) {
       return {
         kind: "lesson",
-        lessonId: activeLesson.id,
+        lessonId: modalLes.id,
         stepIndex: activeStepInfo?.stepIndex ?? 0,
-        totalSteps: activeStepInfo?.totalSteps ?? activeLesson.steps.length,
+        totalSteps: activeStepInfo?.totalSteps ?? modalLes.steps.length,
         stepTitle: activeStepInfo?.stepTitle,
         testOutMode: Boolean(activeStepInfo?.testOutMode),
       };
@@ -337,7 +339,7 @@ export function App() {
       }
     }
     return undefined;
-  }, [activeLesson, activeStepInfo, activeBankProblem, activeTab, bankActivityLabel]);
+  }, [previewLesson, activeLesson, activeStepInfo, activeBankProblem, activeTab, bankActivityLabel]);
 
   const latestPingRef = useRef({
     activity: currentActivity,
@@ -962,7 +964,7 @@ export function App() {
           />
         )}
 
-        {!isAdmin && (
+        {(!isAdmin || activeTab !== "admin" || isModalOpen) && (
           <SupportChatWidget
             session={session}
             contextLabel={currentActivity}

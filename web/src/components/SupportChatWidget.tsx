@@ -151,8 +151,10 @@ export function SupportChatWidget({
     el.scrollTop = el.scrollHeight;
   }, [open, messages.length, sending]);
 
-  const maxChars = mode === "deepseek" ? quota?.maxMessageChars || 200 : 2000;
-  const quotaExhausted = mode === "deepseek" && quota !== null && quota.remainingPct <= 0;
+  const isAdminSession = session.role === "root_admin" || session.role === "admin";
+  const maxChars = isAdminSession ? 2000 : mode === "deepseek" ? quota?.maxMessageChars || 200 : 2000;
+  const quotaExhausted =
+    !isAdminSession && mode === "deepseek" && quota !== null && quota.remainingPct <= 0;
 
   const handleSend = useCallback(async () => {
     const text = draft.trim();
@@ -235,7 +237,11 @@ export function SupportChatWidget({
 
   const subtitle =
     mode === "deepseek"
-      ? "ИИ-наставник ОлимпХим · отвечает сразу"
+      ? isAdminSession
+        ? "Личный чат админа с ИИ · видит задачу и шаг"
+        : "ИИ-наставник ОлимпХим · отвечает сразу"
+      : isAdminSession
+      ? "Включите ИИ в «Админ → Чат» для ответов нейросети"
       : "Первоадмин отвечает лично";
 
   return (
@@ -290,24 +296,28 @@ export function SupportChatWidget({
               </div>
             )}
 
-            {mode === "deepseek" && quota && (
+            {mode === "deepseek" && (quota || isAdminSession) && (
               <div className="chat-quota-bar">
                 <span className={`chat-quota-pill ${quotaExhausted ? "is-empty" : ""}`}>
                   <Zap size={12} />
                   <span>
-                    {quotaExhausted
+                    {isAdminSession
+                      ? "Режим админа · безлимит"
+                      : quotaExhausted
                       ? "Заряд ИИ на сегодня исчерпан"
-                      : `Заряд ИИ: ${quota.remainingPct}%`}
+                      : `Заряд ИИ: ${quota?.remainingPct ?? 100}%`}
                   </span>
                 </span>
-                <button
-                  type="button"
-                  className={`chat-escalate-btn ${escalateNext ? "is-active" : ""}`}
-                  onClick={() => setEscalateNext((v) => !v)}
-                >
-                  <UserCheck size={12} />
-                  <span>{escalateNext ? "Отправится админу" : "Позвать админа"}</span>
-                </button>
+                {!isAdminSession && (
+                  <button
+                    type="button"
+                    className={`chat-escalate-btn ${escalateNext ? "is-active" : ""}`}
+                    onClick={() => setEscalateNext((v) => !v)}
+                  >
+                    <UserCheck size={12} />
+                    <span>{escalateNext ? "Отправится админу" : "Позвать админа"}</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -316,7 +326,11 @@ export function SupportChatWidget({
                 <div className="chat-empty">Загрузка сообщений…</div>
               ) : messages.length === 0 ? (
                 <div className="chat-empty">
-                  {mode === "deepseek"
+                  {isAdminSession
+                    ? mode === "deepseek"
+                      ? "Спросите ИИ-наставника по любому шагу курса, задаче или реакции — без лимитов и с 2D-структурами."
+                      : "ИИ сейчас выключен. Включите DeepSeek во вкладке «Админ → Чат», чтобы общаться с нейросетью по задачам."
+                    : mode === "deepseek"
                     ? "Задайте вопрос по реакции, задаче или теме — ИИ-наставник видит текущий урок и поможет разобраться по шагам."
                     : "Задайте любой вопрос по теории, реакции или задаче — первоадмин увидит контекст и ответит прямо здесь."}
                 </div>

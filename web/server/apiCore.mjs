@@ -1197,10 +1197,11 @@ function extractDetailedContextForAi(contextLabel, contextMeta) {
   const label = typeof contextLabel === "string" ? contextLabel.trim() : "";
 
   // 1. Course module & exact step
-  if (contextMeta?.kind === "lesson" || label.startsWith("Модуль:")) {
+  if (contextMeta?.kind === "lesson" || label.startsWith("Модуль:") || label.startsWith("Предпросмотр:")) {
     let entry = contextMeta?.lessonId ? lessonMap.get(contextMeta.lessonId) : null;
-    if (!entry && label.startsWith("Модуль:") && Array.isArray(curriculumCache?.tracks)) {
-      let modTitle = label.slice("Модуль:".length).trim();
+    const modPrefix = label.startsWith("Предпросмотр:") ? "Предпросмотр:" : "Модуль:";
+    if (!entry && label.startsWith(modPrefix) && Array.isArray(curriculumCache?.tracks)) {
+      let modTitle = label.slice(modPrefix.length).trim();
       const dotIdx = modTitle.indexOf("· Шаг ");
       if (dotIdx !== -1) modTitle = modTitle.slice(0, dotIdx).trim();
       for (const track of curriculumCache.tracks) {
@@ -1381,19 +1382,27 @@ function buildEmptyChatThread(record, deviceId) {
   };
 }
 
-async function maybeReplyWithDeepSeek(thread, latestContext, userCode, contextMeta = null) {
+async function maybeReplyWithDeepSeek(
+  thread,
+  latestContext,
+  userCode,
+  contextMeta = null,
+  isAdminUser = false
+) {
   const cfg = loadAiConfig();
   if (!cfg.enabled || !cfg.apiKey.trim()) {
     return null;
   }
 
-  const quota = getUserQuotaSnapshot(userCode, cfg);
-  if (quota.usedWeighted >= quota.limitWeighted) {
-    return {
-      quotaExceeded: true,
-      escalateAdmin: true,
-      text: "Дневной заряд ИИ-наставника на сегодня исчерпан (обновится в 00:00 МСК). Твой вопрос передан первоадмину — он ответит здесь.",
-    };
+  if (!isAdminUser) {
+    const quota = getUserQuotaSnapshot(userCode, cfg);
+    if (quota.usedWeighted >= quota.limitWeighted) {
+      return {
+        quotaExceeded: true,
+        escalateAdmin: true,
+        text: "Дневной заряд ИИ-наставника на сегодня исчерпан (обновится в 00:00 МСК). Твой вопрос передан первоадмину — он ответит здесь.",
+      };
+    }
   }
 
   const basePrompt = cfg.systemPrompt.includes("[SMILES:")
@@ -1878,8 +1887,15 @@ export function createApiMiddleware() {
 
         const chatsStore = loadSupportChats();
         const isAdminRole = auth.record.role === "root_admin" || auth.record.role === "admin";
+        const adminCodeSet = new Set(
+          keys.filter((k) => k.role === "root_admin" || k.role === "admin").map((k) => k.code)
+        );
         const unreadAdminChats = isAdminRole
-          ? Object.values(chatsStore).reduce((sum, t) => sum + Number(t?.unreadByAdmin || 0), 0)
+          ? Object.values(chatsStore).reduce(
+              (sum, t) =>
+                t && !adminCodeSet.has(t.code) ? sum + Number(t.unreadByAdmin || 0) : sum,
+              0
+            )
           : 0;
         const unreadUserChats = Number(chatsStore[auth.record.code]?.unreadByUser || 0);
 
@@ -2019,10 +2035,22 @@ export function createApiMiddleware() {
           : buildEmptyChatThread(auth.record, auth.deviceId);
 
         const cfg = loadAiConfig();
+        const isAdminUser =
+          auth.record.role === "root_admin" || auth.record.role === "admin";
+        const quota = isAdminUser
+          ? {
+              enabled: Boolean(cfg.enabled && cfg.apiKey.trim()),
+              usedWeighted: 0,
+              limitWeighted: Number(cfg.dailyWeightedTokenLimit || 10000),
+              remainingPct: 100,
+              maxMessageChars: 2000,
+              todayRequests: 0,
+            }
+          : getUserQuotaSnapshot(auth.record.code, cfg);
         sendJson(req, res, 200, {
           ok: true,
           mode: getChatAiMode(),
-          quota: getUserQuotaSnapshot(auth.record.code, cfg),
+          quota,
           thread,
         });
         return;
@@ -2034,8 +2062,14 @@ export function createApiMiddleware() {
         if (!auth) return;
 
         const cfg = loadAiConfig();
+        const isAdminUser =
+          auth.record.role === "root_admin" || auth.record.role === "admin";
         const aiMode = cfg.enabled && Boolean(cfg.apiKey.trim()) ? "deepseek" : "human";
-        const maxLen = aiMode === "deepseek" ? Number(cfg.maxMessageChars || 200) : 2000;
+        const maxLen = isAdminUser
+          ? 2000
+          : aiMode === "deepseek"
+          ? Number(cfg.maxMessageChars || 200)
+          : 2000;
 
         const body = await readJsonBody(req);
         const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -2049,7 +2083,7 @@ export function createApiMiddleware() {
         const rawContext = typeof body.context === "string" ? body.context.trim() : "";
         const context = rawContext ? rawContext.slice(0, 240) : undefined;
         const contextMeta = sanitizeContextMeta(body.contextMeta);
-        const directToAdmin = body.escalate === true;
+        const directToAdmin = !isAdminUser && body.escalate === true;
 
         const chats = loadSupportChats();
         const nowIso = new Date().toISOString();
@@ -2077,10 +2111,18 @@ export function createApiMiddleware() {
           messages,
         };
 
-        if (directToAdmin || aiMode !== "deepseek") {
+        if (aiMode !== "deepseek") {
+          if (!isAdminUser) thread.unreadByAdmin += 1;
+        } else if (directToAdmin) {
           thread.unreadByAdmin += 1;
         } else {
-          const aiRes = await maybeReplyWithDeepSeek(thread, context, auth.record.code, contextMeta);
+          const aiRes = await maybeReplyWithDeepSeek(
+            thread,
+            context,
+            auth.record.code,
+            contextMeta,
+            isAdminUser
+          );
           if (aiRes?.text) {
             const aiNow = new Date().toISOString();
             thread.messages.push({
@@ -2091,10 +2133,10 @@ export function createApiMiddleware() {
               at: aiNow,
             });
             thread.updatedAt = aiNow;
-            if (aiRes.escalateAdmin) {
+            if (!isAdminUser && aiRes.escalateAdmin) {
               thread.unreadByAdmin += 1;
             }
-          } else {
+          } else if (!isAdminUser) {
             thread.unreadByAdmin += 1;
           }
         }
@@ -2106,10 +2148,21 @@ export function createApiMiddleware() {
         chats[auth.record.code] = thread;
         saveSupportChats(chats);
 
+        const nextQuota = isAdminUser
+          ? {
+              enabled: aiMode === "deepseek",
+              usedWeighted: 0,
+              limitWeighted: Number(cfg.dailyWeightedTokenLimit || 10000),
+              remainingPct: 100,
+              maxMessageChars: 2000,
+              todayRequests: 0,
+            }
+          : getUserQuotaSnapshot(auth.record.code, cfg);
+
         sendJson(req, res, 200, {
           ok: true,
           mode: aiMode,
-          quota: getUserQuotaSnapshot(auth.record.code, cfg),
+          quota: nextQuota,
           thread,
         });
         return;
@@ -2206,8 +2259,17 @@ export function createApiMiddleware() {
         if (!requireAdmin(req, res, keys)) return;
 
         const chats = loadSupportChats();
+        const adminCodeSet = new Set(
+          keys.filter((k) => k.role === "root_admin" || k.role === "admin").map((k) => k.code)
+        );
         const threads = Object.values(chats)
-          .filter((t) => t && typeof t === "object" && typeof t.code === "string")
+          .filter(
+            (t) =>
+              t &&
+              typeof t === "object" &&
+              typeof t.code === "string" &&
+              !adminCodeSet.has(t.code)
+          )
           .map((t) => ({
             code: t.code,
             displayName: t.displayName || "Ученик",
