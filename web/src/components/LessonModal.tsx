@@ -99,10 +99,17 @@ export function LessonModal({
 
   const feedbackRef = useRef<HTMLDivElement | null>(null);
   const modalBodyRef = useRef<HTMLDivElement | null>(null);
+  const ribbonRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     modalBodyRef.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [stepIdx, testOutMode, testOutPos, testOutPassed]);
+
+  useEffect(() => {
+    if (testOutMode) return;
+    const activeTile = ribbonRef.current?.querySelector<HTMLElement>(".sirius-tile.is-current");
+    activeTile?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }, [stepIdx, testOutMode]);
 
   const activeRealIdx = testOutMode ? (testOutIndices[testOutPos] ?? 0) : stepIdx;
   const activeStep = lesson.steps[activeRealIdx];
@@ -258,7 +265,7 @@ export function LessonModal({
             </button>
           </div>
         ) : (
-          <nav className="sirius-ribbon" aria-label="Шаги модуля">
+          <nav className="sirius-ribbon" aria-label="Шаги модуля" ref={ribbonRef}>
             {lesson.steps.map((st, idx) => {
               const isDone = completedSet.has(idx);
               const isCurr = idx === stepIdx;
