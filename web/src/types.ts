@@ -399,3 +399,43 @@ export interface AdminChatsPayload {
   totalUnread: number;
   threads: SupportChatThread[];
 }
+
+export interface ChatQuotaInfo {
+  enabled: boolean;
+  usedWeighted: number;
+  limitWeighted: number;
+  remainingPct: number;
+  maxMessageChars: number;
+  todayRequests: number;
+}
+
+export interface AdminAiConfigView {
+  enabled: boolean;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+  baseUrl: string;
+  model: string;
+  dailyWeightedTokenLimit: number;
+  maxMessageChars: number;
+  maxOutputTokens: number;
+  historyMessages: number;
+  includeLessonContext: boolean;
+  systemPrompt: string;
+}
+
+export interface AdminAiUsageSummary {
+  todayDate: string;
+  todayRequests: number;
+  todayWeightedTokens: number;
+  todayCostCny: number;
+  totalRequests: number;
+  totalWeightedTokens: number;
+  totalCostCny: number;
+}
+
+export interface AdminAiConfigPayload {
+  ok: boolean;
+  config: AdminAiConfigView;
+  usage: AdminAiUsageSummary;
+  defaultPrompt: string;
+}

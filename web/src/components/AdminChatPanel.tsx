@@ -1,7 +1,31 @@
 import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, RefreshCw, Send } from "lucide-react";
-import { fetchAdminChats, markAdminChatRead, replyAdminChat } from "../api";
-import { AuthSession, SupportChatThread } from "../types";
+import {
+  ArrowLeft,
+  Bot,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Send,
+  Sparkles,
+} from "lucide-react";
+import {
+  fetchAdminAiConfig,
+  fetchAdminChats,
+  markAdminChatRead,
+  replyAdminChat,
+  saveAdminAiConfig,
+  testAdminAiConfig,
+} from "../api";
+import {
+  AdminAiConfigView,
+  AdminAiUsageSummary,
+  AuthSession,
+  ChatMessage,
+  SupportChatThread,
+} from "../types";
 import { ChemRichText } from "./ChemRichText";
 
 export interface AdminChatPanelProps {
@@ -54,6 +78,16 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  // DeepSeek AI Mentor config state
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiCfg, setAiCfg] = useState<AdminAiConfigView | null>(null);
+  const [aiUsage, setAiUsage] = useState<AdminAiUsageSummary | null>(null);
+  const [defaultPrompt, setDefaultPrompt] = useState("");
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiNotice, setAiNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
   const listRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const onUnreadTotalChangeRef = useRef(onUnreadTotalChange);
@@ -83,7 +117,19 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
       try {
         const res = await fetchAdminChats(session.code);
         const nextThreads = Array.isArray(res.threads) ? res.threads : [];
-        setThreads(nextThreads);
+        setThreads((prev) => {
+          // Keep optimistic admin bubbles until confirmed
+          const optMap = new Map<string, ChatMessage[]>();
+          for (const t of prev) {
+            const opts = (t.messages || []).filter((m) => m.id.startsWith("opt-"));
+            if (opts.length > 0) optMap.set(t.code, opts);
+          }
+          if (optMap.size === 0) return nextThreads;
+          return nextThreads.map((t) => {
+            const opts = optMap.get(t.code);
+            return opts ? { ...t, messages: [...(t.messages || []), ...opts] } : t;
+          });
+        });
         setMode(res.mode);
         onUnreadTotalChangeRef.current?.(res.totalUnread);
         setError(null);
@@ -98,21 +144,33 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
     [session.code]
   );
 
-  // Initial load and 10000ms polling
+  const loadAiConfig = useCallback(async () => {
+    try {
+      const res = await fetchAdminAiConfig(session.code);
+      setAiCfg(res.config);
+      setAiUsage(res.usage);
+      setDefaultPrompt(res.defaultPrompt);
+    } catch {
+      // non-fatal
+    }
+  }, [session.code]);
+
+  // Initial load and 4000ms polling
   useEffect(() => {
     let active = true;
     void loadThreads(false);
+    void loadAiConfig();
 
     const timer = window.setInterval(() => {
       if (!active) return;
       void loadThreads(true);
-    }, 10000);
+    }, 4000);
 
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [loadThreads]);
+  }, [loadThreads, loadAiConfig]);
 
   const activeThread = useMemo(
     () => (activeCode ? threads.find((t) => t.code === activeCode) ?? null : null),
@@ -147,11 +205,46 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
     const text = draft.trim();
     if (!text || sending) return;
 
-    setSending(true);
+    const targetCode = activeThread.code;
+    const optId = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optMsg: ChatMessage = {
+      id: optId,
+      sender: "admin",
+      senderName: "Первоадмин",
+      text,
+      at: new Date().toISOString(),
+    };
+    const prevDraft = draft;
+
+    // 0ms optimistic append
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.code === targetCode
+          ? {
+              ...t,
+              updatedAt: optMsg.at,
+              unreadByAdmin: 0,
+              messages: [...(t.messages || []), optMsg],
+            }
+          : t
+      )
+    );
+    setDraft("");
     setError(null);
+    setSending(true);
+    textareaRef.current?.focus();
+
     try {
-      const res = await replyAdminChat(session.code, activeThread.code, text);
+      const res = await replyAdminChat(session.code, targetCode, text);
       if (!res.ok) {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.code === targetCode
+              ? { ...t, messages: (t.messages || []).filter((m) => m.id !== optId) }
+              : t
+          )
+        );
+        setDraft(prevDraft);
         setError(res.error || "Не удалось отправить ответ");
         return;
       }
@@ -159,17 +252,22 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
       if (res.thread) {
         const updated = res.thread;
         setThreads((prev) => {
-          const next = prev.map((t) => (t.code === activeThread.code ? updated : t));
+          const next = prev.map((t) => (t.code === targetCode ? updated : t));
           onUnreadTotalChangeRef.current?.(sumUnread(next));
           return next;
         });
       } else {
         await loadThreads(true);
       }
-
-      setDraft("");
-      textareaRef.current?.focus();
     } catch (err) {
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.code === targetCode
+            ? { ...t, messages: (t.messages || []).filter((m) => m.id !== optId) }
+            : t
+        )
+      );
+      setDraft(prevDraft);
       setError(err instanceof Error ? err.message : "Не удалось отправить ответ");
     } finally {
       setSending(false);
@@ -183,10 +281,65 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
     }
   };
 
+  const handleSaveAiConfig = async () => {
+    if (!aiCfg || aiSaving) return;
+    setAiSaving(true);
+    setAiNotice(null);
+    try {
+      const res = await saveAdminAiConfig(session.code, {
+        ...aiCfg,
+        ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
+      });
+      setAiCfg(res.config);
+      setAiUsage(res.usage);
+      setApiKeyInput("");
+      setMode(res.config.enabled && res.config.hasApiKey ? "deepseek" : "human");
+      setAiNotice({ ok: true, text: "Настройки ИИ-наставника сохранены!" });
+    } catch (err) {
+      setAiNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : "Не удалось сохранить настройки ИИ",
+      });
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const handleTestAi = async () => {
+    if (!aiCfg || aiTesting) return;
+    setAiTesting(true);
+    setAiNotice(null);
+    try {
+      const res = await testAdminAiConfig(session.code, {
+        ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
+        baseUrl: aiCfg.baseUrl,
+        model: aiCfg.model,
+      });
+      if (res.ok) {
+        setAiNotice({
+          ok: true,
+          text: `API отвечает (${res.latencyMs ?? 0} мс, ${res.model ?? aiCfg.model}): «${res.reply}»`,
+        });
+      } else {
+        setAiNotice({
+          ok: false,
+          text: `Ошибка API: ${res.error || "нет ответа"}`,
+        });
+      }
+    } catch (err) {
+      setAiNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : "Ошибка проверки API",
+      });
+    } finally {
+      setAiTesting(false);
+    }
+  };
+
   const modeBadgeLabel =
     mode === "deepseek"
-      ? "Режим: DeepSeek API"
-      : "Режим: первоадмин · готов к DeepSeek API";
+      ? "Режим: ИИ-наставник DeepSeek активен"
+      : "Режим: отвечает первоадмин";
 
   return (
     <div className="admin-chat-panel">
@@ -199,13 +352,201 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
           type="button"
           className="admin-chat-refresh-btn"
           aria-label="Обновить диалоги"
-          onClick={() => void loadThreads(false)}
+          onClick={() => {
+            void loadThreads(false);
+            void loadAiConfig();
+          }}
           disabled={loading}
         >
           <RefreshCw size={15} className={loading ? "spin" : ""} />
           <span>Обновить</span>
         </button>
       </div>
+
+      {/* DeepSeek AI Mentor Configuration Card */}
+      {aiCfg && (
+        <div className="ai-cfg-card">
+          <button
+            type="button"
+            className="ai-cfg-head"
+            onClick={() => setAiOpen((v) => !v)}
+          >
+            <div className="ai-cfg-head-left">
+              <Bot size={18} strokeWidth={2.4} />
+              <div className="ai-cfg-head-titles">
+                <div className="ai-cfg-title-row">
+                  <span>ИИ-наставник (DeepSeek)</span>
+                  <span
+                    className={`ai-cfg-status-pill ${
+                      aiCfg.enabled && aiCfg.hasApiKey ? "is-on" : "is-off"
+                    }`}
+                  >
+                    {aiCfg.enabled && aiCfg.hasApiKey ? "ВКЛ" : "ВЫКЛ"}
+                  </span>
+                </div>
+                {aiUsage && (
+                  <div className="ai-cfg-usage-sub">
+                    Сегодня: {aiUsage.todayRequests} запр. · ~{aiUsage.todayCostCny.toFixed(4)} ¥ · Всего: ~
+                    {aiUsage.totalCostCny.toFixed(4)} ¥
+                  </div>
+                )}
+              </div>
+            </div>
+            {aiOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+
+          {aiOpen && (
+            <div className="ai-cfg-body">
+              <label className="ai-cfg-check">
+                <input
+                  type="checkbox"
+                  checked={aiCfg.enabled}
+                  onChange={(e) => setAiCfg({ ...aiCfg, enabled: e.target.checked })}
+                />
+                <span>Включить автоответы ИИ-наставника для учеников</span>
+              </label>
+
+              <div className="ed-row-2">
+                <label className="ed-field">
+                  <span>
+                    API-ключ {aiCfg.hasApiKey ? `(сохранён: ${aiCfg.apiKeyMasked})` : "(не задан)"}
+                  </span>
+                  <input
+                    type="password"
+                    className="ed-input is-mono"
+                    placeholder={
+                      aiCfg.hasApiKey
+                        ? "Оставьте пустым, чтобы не менять"
+                        : "Вставьте DeepSeek / proxy API key"
+                    }
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                  />
+                </label>
+
+                <label className="ed-field">
+                  <span>Base URL</span>
+                  <input
+                    type="text"
+                    className="ed-input is-mono"
+                    value={aiCfg.baseUrl}
+                    onChange={(e) => setAiCfg({ ...aiCfg, baseUrl: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <div className="ed-row-3">
+                <label className="ed-field">
+                  <span>Модель</span>
+                  <input
+                    type="text"
+                    className="ed-input is-mono"
+                    list="deepseek-models-list"
+                    value={aiCfg.model}
+                    onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
+                  />
+                  <datalist id="deepseek-models-list">
+                    <option value="deepseek-chat" />
+                    <option value="deepseek-flash" />
+                    <option value="deepseek-reasoner" />
+                  </datalist>
+                </label>
+
+                <label className="ed-field">
+                  <span>Макс. символов вопроса</span>
+                  <input
+                    type="number"
+                    min={60}
+                    max={2000}
+                    className="ed-input"
+                    value={aiCfg.maxMessageChars}
+                    onChange={(e) =>
+                      setAiCfg({ ...aiCfg, maxMessageChars: Number(e.target.value) || 200 })
+                    }
+                  />
+                </label>
+
+                <label className="ed-field">
+                  <span>Дневной лимит токенов/ключ</span>
+                  <input
+                    type="number"
+                    min={500}
+                    step={500}
+                    className="ed-input"
+                    value={aiCfg.dailyWeightedTokenLimit}
+                    onChange={(e) =>
+                      setAiCfg({
+                        ...aiCfg,
+                        dailyWeightedTokenLimit: Number(e.target.value) || 10000,
+                      })
+                    }
+                  />
+                </label>
+              </div>
+
+              <label className="ai-cfg-check">
+                <input
+                  type="checkbox"
+                  checked={aiCfg.includeLessonContext}
+                  onChange={(e) =>
+                    setAiCfg({ ...aiCfg, includeLessonContext: e.target.checked })
+                  }
+                />
+                <span>Подкладывать ИИ фрагмент текущего урока, откуда пишет ученик</span>
+              </label>
+
+              <label className="ed-field">
+                <div className="ed-subhead">
+                  <span>Системный скилл преподавателя (инструкция для ИИ)</span>
+                  <button
+                    type="button"
+                    className="mini-chip-btn"
+                    onClick={() =>
+                      defaultPrompt && setAiCfg({ ...aiCfg, systemPrompt: defaultPrompt })
+                    }
+                  >
+                    <RotateCcw size={12} />
+                    <span>Сбросить</span>
+                  </button>
+                </div>
+                <textarea
+                  rows={5}
+                  className="ed-textarea"
+                  value={aiCfg.systemPrompt}
+                  onChange={(e) => setAiCfg({ ...aiCfg, systemPrompt: e.target.value })}
+                />
+              </label>
+
+              {aiNotice && (
+                <div className={`ai-cfg-test-res ${aiNotice.ok ? "is-ok" : "is-err"}`}>
+                  {aiNotice.text}
+                </div>
+              )}
+
+              <div className="ai-cfg-actions">
+                <button
+                  type="button"
+                  className="mini-chip-btn is-primary"
+                  disabled={aiSaving}
+                  onClick={() => void handleSaveAiConfig()}
+                >
+                  <Save size={14} />
+                  <span>{aiSaving ? "Сохранение…" : "Сохранить настройки"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="mini-chip-btn"
+                  disabled={aiTesting}
+                  onClick={() => void handleTestAi()}
+                >
+                  <Sparkles size={14} />
+                  <span>{aiTesting ? "Проверка…" : "Проверить API"}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {error && <div className="chat-error">{error}</div>}
 
@@ -309,14 +650,16 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                 const senderLabel = isStudent
                   ? activeThread.displayName || m.senderName || "Ученик"
                   : m.sender === "ai"
-                  ? m.senderName || "ИИ-наставник DeepSeek"
+                  ? m.senderName || "ИИ-наставник"
                   : m.senderName || "Первоадмин";
                 const timeStr = formatTimeHHMM(m.at);
 
                 return (
                   <div
                     key={m.id || `amsg-${idx}`}
-                    className={`chat-msg ${isStudent ? "is-user is-incoming" : "is-admin is-outgoing"}`}
+                    className={`chat-msg ${
+                      isStudent ? "is-user is-incoming" : "is-admin is-outgoing"
+                    } ${m.sender === "ai" ? "is-ai-reply" : ""}`}
                   >
                     <div className="chat-msg-meta">
                       <span className="chat-msg-sender">{senderLabel}</span>
@@ -343,7 +686,6 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={sending}
             />
             <button
               type="button"
@@ -352,7 +694,7 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
               onClick={() => void handleReply()}
               disabled={sending || !draft.trim()}
             >
-              <Send size={18} strokeWidth={2.4} />
+              {sending ? <CheckCircle2 size={18} /> : <Send size={18} strokeWidth={2.4} />}
             </button>
           </div>
         </div>

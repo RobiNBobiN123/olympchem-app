@@ -1,7 +1,7 @@
 import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Send, X } from "lucide-react";
+import { Send, UserCheck, X, Zap } from "lucide-react";
 import { fetchMyChat, markMyChatRead, sendMyChatMessage } from "../api";
-import { AuthSession, ChatMessage } from "../types";
+import { AuthSession, ChatMessage, ChatQuotaInfo } from "../types";
 import { ChemRichText } from "./ChemRichText";
 
 export interface SupportChatWidgetProps {
@@ -54,8 +54,10 @@ export function SupportChatWidget({
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<"human" | "deepseek">("human");
+  const [quota, setQuota] = useState<ChatQuotaInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [escalateNext, setEscalateNext] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -78,7 +80,14 @@ export function SupportChatWidget({
           return;
         }
         setMode(res.mode);
-        setMessages(Array.isArray(res.thread?.messages) ? res.thread.messages : []);
+        if (res.quota) setQuota(res.quota);
+        setMessages((prev) => {
+          const serverMsgs = Array.isArray(res.thread?.messages) ? res.thread.messages : [];
+          // Keep pending optimistic bubble while a request is in flight
+          const pendingOpt = prev.filter((m) => m.id.startsWith("opt-"));
+          if (pendingOpt.length === 0) return serverMsgs;
+          return [...serverMsgs, ...pendingOpt];
+        });
         setError(null);
 
         if (!silent || (res.thread?.unreadByUser ?? 0) > 0) {
@@ -98,7 +107,7 @@ export function SupportChatWidget({
     [session.code]
   );
 
-  // Load, mark read, and poll every 8000ms while open
+  // Load, mark read, and poll every 3500ms while open
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -112,7 +121,7 @@ export function SupportChatWidget({
     const timer = window.setInterval(() => {
       if (!active) return;
       void loadChat(true);
-    }, 8000);
+    }, 3500);
 
     return () => {
       active = false;
@@ -132,40 +141,86 @@ export function SupportChatWidget({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
-  // Auto-scroll to bottom on open or new messages
+  // Auto-scroll to bottom on open, new messages, or typing indicator
   useEffect(() => {
     if (!open) return;
     const el = listRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [open, messages.length]);
+  }, [open, messages.length, sending]);
+
+  const maxChars = mode === "deepseek" ? quota?.maxMessageChars || 200 : 2000;
+  const quotaExhausted = mode === "deepseek" && quota !== null && quota.remainingPct <= 0;
 
   const handleSend = useCallback(async () => {
     const text = draft.trim();
     if (!text || sending) return;
+    if (text.length > maxChars) {
+      setError(`Максимум ${maxChars} символов за сообщение`);
+      return;
+    }
 
-    setSending(true);
+    const optId = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const optMsg: ChatMessage = {
+      id: optId,
+      sender: "user",
+      senderName: session.displayName || "Вы",
+      text,
+      ...(trimmedContext ? { context: trimmedContext } : {}),
+      at: new Date().toISOString(),
+    };
+
+    const prevDraft = draft;
+    const useEscalate = escalateNext;
+
+    // Optimistic 0ms update
+    setMessages((prev) => [...prev, optMsg]);
+    setDraft("");
+    setEscalateNext(false);
     setError(null);
+    setSending(true);
+    textareaRef.current?.focus();
+
     try {
-      const res = await sendMyChatMessage(session.code, text, trimmedContext || undefined);
+      const res = await sendMyChatMessage(
+        session.code,
+        text,
+        trimmedContext || undefined,
+        useEscalate
+      );
       if (!res.ok) {
+        setMessages((prev) => prev.filter((m) => m.id !== optId));
+        setDraft(prevDraft);
+        setEscalateNext(useEscalate);
         setError(res.error || "Не удалось отправить сообщение");
         return;
       }
       setMode(res.mode);
+      if (res.quota) setQuota(res.quota);
       if (res.thread && Array.isArray(res.thread.messages)) {
         setMessages(res.thread.messages);
       } else {
+        setMessages((prev) => prev.filter((m) => m.id !== optId));
         await loadChat(true);
       }
-      setDraft("");
-      textareaRef.current?.focus();
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== optId));
+      setDraft(prevDraft);
+      setEscalateNext(useEscalate);
       setError(err instanceof Error ? err.message : "Не удалось отправить сообщение");
     } finally {
       setSending(false);
     }
-  }, [draft, sending, session.code, trimmedContext, loadChat]);
+  }, [
+    draft,
+    sending,
+    maxChars,
+    session.code,
+    session.displayName,
+    trimmedContext,
+    escalateNext,
+    loadChat,
+  ]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -176,8 +231,8 @@ export function SupportChatWidget({
 
   const subtitle =
     mode === "deepseek"
-      ? "ИИ-наставник DeepSeek"
-      : "Первоадмин отвечает лично · скоро ИИ-наставник";
+      ? "ИИ-наставник ОлимпХим · отвечает сразу"
+      : "Первоадмин отвечает лично";
 
   return (
     <>
@@ -231,13 +286,35 @@ export function SupportChatWidget({
               </div>
             )}
 
+            {mode === "deepseek" && quota && (
+              <div className="chat-quota-bar">
+                <span className={`chat-quota-pill ${quotaExhausted ? "is-empty" : ""}`}>
+                  <Zap size={12} />
+                  <span>
+                    {quotaExhausted
+                      ? "Заряд ИИ на сегодня исчерпан"
+                      : `Заряд ИИ: ${quota.remainingPct}%`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`chat-escalate-btn ${escalateNext ? "is-active" : ""}`}
+                  onClick={() => setEscalateNext((v) => !v)}
+                >
+                  <UserCheck size={12} />
+                  <span>{escalateNext ? "Отправится админу" : "Позвать админа"}</span>
+                </button>
+              </div>
+            )}
+
             <div className="chat-messages" ref={listRef}>
               {loading && messages.length === 0 ? (
                 <div className="chat-empty">Загрузка сообщений…</div>
               ) : messages.length === 0 ? (
                 <div className="chat-empty">
-                  Задайте любой вопрос по теории, реакции или задаче — первоадмин увидит контекст и
-                  ответит прямо здесь.
+                  {mode === "deepseek"
+                    ? "Задайте вопрос по реакции, задаче или теме — ИИ-наставник видит текущий урок и поможет разобраться по шагам."
+                    : "Задайте любой вопрос по теории, реакции или задаче — первоадмин увидит контекст и ответит прямо здесь."}
                 </div>
               ) : (
                 messages.map((m, idx) => {
@@ -245,14 +322,16 @@ export function SupportChatWidget({
                   const senderLabel = isUser
                     ? "Вы"
                     : m.sender === "ai"
-                    ? m.senderName || "ИИ-наставник DeepSeek"
+                    ? m.senderName || "ИИ-наставник"
                     : m.senderName || "Первоадмин";
                   const timeStr = formatTimeHHMM(m.at);
 
                   return (
                     <div
                       key={m.id || `msg-${idx}`}
-                      className={`chat-msg ${isUser ? "is-user" : "is-admin"}`}
+                      className={`chat-msg ${isUser ? "is-user" : "is-admin"} ${
+                        m.id.startsWith("opt-") ? "is-pending" : ""
+                      }`}
                     >
                       <div className="chat-msg-meta">
                         <span className="chat-msg-sender">{senderLabel}</span>
@@ -268,30 +347,63 @@ export function SupportChatWidget({
                   );
                 })
               )}
+
+              {sending && mode === "deepseek" && !escalateNext && !quotaExhausted && (
+                <div className="chat-msg is-admin chat-typing-bubble">
+                  <div className="chat-msg-meta">
+                    <span className="chat-msg-sender">ИИ-наставник</span>
+                  </div>
+                  <div className="chat-typing-dots" aria-label="Печатает ответ">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                </div>
+              )}
             </div>
 
             {error && <div className="chat-error">{error}</div>}
 
-            <div className="chat-composer">
-              <textarea
-                ref={textareaRef}
-                className="chat-composer-input"
-                rows={2}
-                placeholder="Написать вопрос…"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={sending}
-              />
-              <button
-                type="button"
-                className="chat-send-btn"
-                aria-label="Отправить"
-                onClick={() => void handleSend()}
-                disabled={sending || !draft.trim()}
-              >
-                <Send size={18} strokeWidth={2.4} />
-              </button>
+            <div className="chat-composer-wrap">
+              <div className="chat-composer">
+                <textarea
+                  ref={textareaRef}
+                  className="chat-composer-input"
+                  rows={2}
+                  maxLength={maxChars}
+                  placeholder={
+                    escalateNext
+                      ? "Вопрос напрямую первоадмину…"
+                      : mode === "deepseek"
+                      ? `Написать вопрос (до ${maxChars} симв.)…`
+                      : "Написать вопрос…"
+                  }
+                  value={draft}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  onKeyDown={handleKeyDown}
+                />
+                <button
+                  type="button"
+                  className="chat-send-btn"
+                  aria-label="Отправить"
+                  onClick={() => void handleSend()}
+                  disabled={sending || !draft.trim()}
+                >
+                  <Send size={18} strokeWidth={2.4} />
+                </button>
+              </div>
+              {mode === "deepseek" && (
+                <div
+                  className={`chat-char-count ${
+                    draft.length >= maxChars ? "is-limit" : ""
+                  }`}
+                >
+                  {draft.length} / {maxChars}
+                </div>
+              )}
             </div>
           </div>
         </div>

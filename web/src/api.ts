@@ -3,10 +3,13 @@ import { getOrCreateDeviceId } from "./storage";
 import { getTelegramDeviceLabel } from "./telegram";
 import {
   AccessKeyRecord,
+  AdminAiConfigPayload,
+  AdminAiConfigView,
   AdminChatsPayload,
   AuthSession,
   BankProblem,
   CatalogDataset,
+  ChatQuotaInfo,
   CurriculumDataset,
   KeyAccessConfig,
   KeyProgressSummary,
@@ -828,7 +831,13 @@ export async function deleteAccessKey(accessKey: string, code: string): Promise<
 
 export async function fetchMyChat(
   code: string
-): Promise<{ ok: boolean; mode: "human" | "deepseek"; thread: SupportChatThread; error?: string }> {
+): Promise<{
+  ok: boolean;
+  mode: "human" | "deepseek";
+  quota?: ChatQuotaInfo;
+  thread: SupportChatThread;
+  error?: string;
+}> {
   const emptyThread: SupportChatThread = {
     code,
     displayName: "",
@@ -856,6 +865,7 @@ export async function fetchMyChat(
   return {
     ok: true,
     mode: res.json.mode === "deepseek" ? "deepseek" : "human",
+    quota: res.json.quota as ChatQuotaInfo | undefined,
     thread: (res.json.thread as SupportChatThread) || emptyThread,
   };
 }
@@ -863,15 +873,22 @@ export async function fetchMyChat(
 export async function sendMyChatMessage(
   code: string,
   text: string,
-  context?: string
-): Promise<{ ok: boolean; mode: "human" | "deepseek"; thread?: SupportChatThread; error?: string }> {
+  context?: string,
+  escalate?: boolean
+): Promise<{
+  ok: boolean;
+  mode: "human" | "deepseek";
+  quota?: ChatQuotaInfo;
+  thread?: SupportChatThread;
+  error?: string;
+}> {
   const res = await tryApiFetch("/api/chat/send", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "x-access-key": code,
     },
-    body: JSON.stringify({ text, context }),
+    body: JSON.stringify({ text, context, ...(escalate ? { escalate: true } : {}) }),
   });
   if (!res.reachable || !res.json) {
     return { ok: false, mode: "human", error: "Нет связи с сервером" };
@@ -886,6 +903,7 @@ export async function sendMyChatMessage(
   return {
     ok: true,
     mode: res.json.mode === "deepseek" ? "deepseek" : "human",
+    quota: res.json.quota as ChatQuotaInfo | undefined,
     thread: res.json.thread as SupportChatThread | undefined,
   };
 }
@@ -948,4 +966,57 @@ export async function markAdminChatRead(code: string, targetCode: string): Promi
     },
     body: JSON.stringify({ code: targetCode }),
   });
+}
+
+export async function fetchAdminAiConfig(code: string): Promise<AdminAiConfigPayload> {
+  const res = await tryApiFetch("/api/admin/ai-config", {
+    headers: { "x-access-key": code },
+    cache: "no-store",
+  });
+  return assertApiOk(res, "Не удалось загрузить настройки ИИ") as unknown as AdminAiConfigPayload;
+}
+
+export async function saveAdminAiConfig(
+  code: string,
+  patch: Partial<AdminAiConfigView> & { apiKey?: string; clearApiKey?: boolean }
+): Promise<AdminAiConfigPayload> {
+  const res = await tryApiFetch("/api/admin/ai-config", {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      "x-access-key": code,
+    },
+    body: JSON.stringify(patch),
+  });
+  return assertApiOk(res, "Не удалось сохранить настройки ИИ") as unknown as AdminAiConfigPayload;
+}
+
+export async function testAdminAiConfig(
+  code: string,
+  draft?: { apiKey?: string; baseUrl?: string; model?: string }
+): Promise<{
+  ok: boolean;
+  latencyMs?: number;
+  model?: string;
+  reply?: string;
+  error?: string;
+}> {
+  const res = await tryApiFetch("/api/admin/ai-config/test", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-access-key": code,
+    },
+    body: JSON.stringify(draft || {}),
+  });
+  if (!res.reachable || !res.json) {
+    return { ok: false, error: "Нет связи с сервером" };
+  }
+  return {
+    ok: Boolean(res.json.ok),
+    latencyMs: typeof res.json.latencyMs === "number" ? res.json.latencyMs : undefined,
+    model: typeof res.json.model === "string" ? res.json.model : undefined,
+    reply: typeof res.json.reply === "string" ? res.json.reply : undefined,
+    error: typeof res.json.error === "string" ? res.json.error : undefined,
+  };
 }

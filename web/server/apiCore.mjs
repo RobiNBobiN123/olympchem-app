@@ -16,6 +16,8 @@ const SERVER_DATA_DIR = process.env.SERVER_DATA_DIR
 const KEYS_FILE = path.join(DATA_STORE_DIR, "auth_keys.json");
 const PRESENCE_FILE = path.join(DATA_STORE_DIR, "presence.json");
 const SUPPORT_CHATS_FILE = path.join(DATA_STORE_DIR, "support_chats.json");
+const AI_CONFIG_FILE = path.join(DATA_STORE_DIR, "ai_config.json");
+const AI_USAGE_FILE = path.join(DATA_STORE_DIR, "ai_usage.json");
 const APK_RELEASES_DIR = path.join(DATA_STORE_DIR, "apk_releases");
 const APK_LATEST_META_FILE = path.join(APK_RELEASES_DIR, "latest.json");
 const APK_LATEST_BIN_FILE = path.join(APK_RELEASES_DIR, "olympchem-latest.apk");
@@ -793,10 +795,349 @@ function saveSupportChats(store) {
   writeFileAtomic(SUPPORT_CHATS_FILE, JSON.stringify(store, null, 2));
 }
 
+const DEFAULT_MENTOR_SYSTEM_PROMPT = [
+  "Ты — опытный преподаватель-наставник платформы «ОлимпХимия» для подготовки к олимпиадам по химии (ВсОШ МЭ/РЭ/ЗЭ, Всесиб, МОШ; 8–11 классы).",
+  "Правила преподавания:",
+  "1) Объясняй химическую логику (почему реакция идёт именно так: ОВР-потенциалы, комплексообразование, растворимость, кислотность среды, термодинамика/кинетика), а не просто выдавай сухой факт.",
+  "2) Если ученик решает задачу, сначала дай короткую наводящую подсказку (куда посмотреть, какой закон применить), а полное решение — если он уже пробовал или прямо просит разобрать шаг за шагом.",
+  "3) Предупреждай о типичных ловушках жюри ВсОШ/МОШ (коэффициенты, кристаллогидраты, избыток/недостаток, среда раствора, единицы измерения, стереохимия).",
+  "4) Пиши кратко и понятно для экрана телефона (обычно 3–7 предложений), формулы и уравнения оформляй через $\\ce{...}$, расчётные формулы через $...$.",
+  "5) Отвечай строго по химии и работе с курсом/задачами «ОлимпХимия». На посторонние запросы вежливо откажи в 1 строке.",
+  "6) Если вопрос касается оплаты, ключей доступа, технических ошибок или ученик просит живого администратора — напиши, что передал вопрос первоадмину, и обязательно добавь в самом конце маркер [CALL_ADMIN].",
+].join("\n");
+
+function getMskDateKey(date = new Date()) {
+  const mskMs = date.getTime() + 3 * 3600 * 1000;
+  return new Date(mskMs).toISOString().slice(0, 10);
+}
+
+function getDefaultAiConfig() {
+  return {
+    enabled: process.env.DEEPSEEK_CHAT_ENABLED === "1",
+    apiKey: (process.env.DEEPSEEK_API_KEY || "").trim(),
+    baseUrl: (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").trim(),
+    model: (process.env.DEEPSEEK_MODEL || "deepseek-chat").trim(),
+    dailyWeightedTokenLimit: 10000,
+    maxMessageChars: 200,
+    maxOutputTokens: 420,
+    historyMessages: 6,
+    includeLessonContext: true,
+    systemPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
+  };
+}
+
+function sanitizeAiConfigInput(raw, fallback = getDefaultAiConfig()) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const enabled = typeof src.enabled === "boolean" ? src.enabled : fallback.enabled;
+  let apiKey = fallback.apiKey;
+  if (src.clearApiKey === true) {
+    apiKey = "";
+  } else if (typeof src.apiKey === "string" && src.apiKey.trim()) {
+    apiKey = src.apiKey.trim().slice(0, 300);
+  }
+  const baseUrlRaw = typeof src.baseUrl === "string" && src.baseUrl.trim() ? src.baseUrl.trim() : fallback.baseUrl;
+  const baseUrl = baseUrlRaw.replace(/\/+$/, "").slice(0, 300);
+  const modelRaw = typeof src.model === "string" && src.model.trim() ? src.model.trim() : fallback.model;
+  const model = modelRaw.slice(0, 80);
+
+  const clampInt = (val, def, min, max) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return def;
+    return Math.min(max, Math.max(min, Math.floor(n)));
+  };
+
+  const dailyWeightedTokenLimit = clampInt(
+    src.dailyWeightedTokenLimit,
+    fallback.dailyWeightedTokenLimit,
+    500,
+    500000
+  );
+  const maxMessageChars = clampInt(src.maxMessageChars, fallback.maxMessageChars, 60, 2000);
+  const maxOutputTokens = clampInt(src.maxOutputTokens, fallback.maxOutputTokens, 120, 2000);
+  const historyMessages = clampInt(src.historyMessages, fallback.historyMessages, 1, 20);
+  const includeLessonContext =
+    typeof src.includeLessonContext === "boolean"
+      ? src.includeLessonContext
+      : fallback.includeLessonContext;
+  const systemPrompt =
+    typeof src.systemPrompt === "string" && src.systemPrompt.trim()
+      ? src.systemPrompt.trim().slice(0, 4000)
+      : DEFAULT_MENTOR_SYSTEM_PROMPT;
+
+  return {
+    enabled,
+    apiKey,
+    baseUrl,
+    model,
+    dailyWeightedTokenLimit,
+    maxMessageChars,
+    maxOutputTokens,
+    historyMessages,
+    includeLessonContext,
+    systemPrompt,
+  };
+}
+
+function loadAiConfig() {
+  ensureDir(DATA_STORE_DIR);
+  const defaults = getDefaultAiConfig();
+  if (!fs.existsSync(AI_CONFIG_FILE)) return defaults;
+  try {
+    const saved = JSON.parse(fs.readFileSync(AI_CONFIG_FILE, "utf8"));
+    return sanitizeAiConfigInput(saved, defaults);
+  } catch {
+    return defaults;
+  }
+}
+
+function saveAiConfig(cfg) {
+  writeFileAtomic(AI_CONFIG_FILE, JSON.stringify(cfg, null, 2));
+}
+
+function maskApiKey(key) {
+  const s = String(key || "").trim();
+  if (!s) return "";
+  if (s.length <= 8) return "••••••••";
+  return `${s.slice(0, 4)}••••${s.slice(-4)}`;
+}
+
+function sanitizeAiConfigForClient(cfg) {
+  return {
+    enabled: Boolean(cfg.enabled),
+    hasApiKey: Boolean(cfg.apiKey && cfg.apiKey.trim()),
+    apiKeyMasked: maskApiKey(cfg.apiKey),
+    baseUrl: cfg.baseUrl,
+    model: cfg.model,
+    dailyWeightedTokenLimit: cfg.dailyWeightedTokenLimit,
+    maxMessageChars: cfg.maxMessageChars,
+    maxOutputTokens: cfg.maxOutputTokens,
+    historyMessages: cfg.historyMessages,
+    includeLessonContext: cfg.includeLessonContext,
+    systemPrompt: cfg.systemPrompt,
+  };
+}
+
+function loadAiUsage() {
+  ensureDir(DATA_STORE_DIR);
+  if (!fs.existsSync(AI_USAGE_FILE)) {
+    return { totalRequests: 0, totalWeightedTokens: 0, totalCostCny: 0, byDate: {} };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(AI_USAGE_FILE, "utf8"));
+    if (parsed && typeof parsed === "object") {
+      return {
+        totalRequests: Number(parsed.totalRequests || 0),
+        totalWeightedTokens: Number(parsed.totalWeightedTokens || 0),
+        totalCostCny: Number(parsed.totalCostCny || 0),
+        byDate: parsed.byDate && typeof parsed.byDate === "object" ? parsed.byDate : {},
+      };
+    }
+  } catch {
+    // ignore corrupt usage store
+  }
+  return { totalRequests: 0, totalWeightedTokens: 0, totalCostCny: 0, byDate: {} };
+}
+
+function saveAiUsage(store) {
+  // Retain up to 35 most recent date buckets
+  const dates = Object.keys(store.byDate || {}).sort();
+  if (dates.length > 35) {
+    const cut = dates.slice(0, dates.length - 35);
+    for (const d of cut) {
+      delete store.byDate[d];
+    }
+  }
+  writeFileAtomic(AI_USAGE_FILE, JSON.stringify(store, null, 2));
+}
+
+function computeTokenAccounting(usage) {
+  const totalPrompt = Math.max(0, Number(usage?.prompt_tokens || 0));
+  const cacheHit = Math.max(0, Number(usage?.prompt_cache_hit_tokens || 0));
+  const cacheMiss =
+    usage?.prompt_cache_miss_tokens !== undefined
+      ? Math.max(0, Number(usage.prompt_cache_miss_tokens || 0))
+      : Math.max(0, totalPrompt - cacheHit);
+  const completion = Math.max(0, Number(usage?.completion_tokens || 0));
+  const weightedTokens = Math.max(1, Math.round(cacheHit * 0.02 + cacheMiss * 1 + completion * 4));
+  const estCostCny = (cacheHit * 0.03 + cacheMiss * 1.2 + completion * 4.8) / 1e6;
+  return { cacheHit, cacheMiss, completion, weightedTokens, estCostCny };
+}
+
+function recordAiUsage(userCode, usage) {
+  const store = loadAiUsage();
+  const dateKey = getMskDateKey();
+  const acct = computeTokenAccounting(usage);
+
+  if (!store.byDate[dateKey]) {
+    store.byDate[dateKey] = {
+      requests: 0,
+      weightedTokens: 0,
+      costCny: 0,
+      byUser: {},
+    };
+  }
+  const day = store.byDate[dateKey];
+  day.requests = Number(day.requests || 0) + 1;
+  day.weightedTokens = Number(day.weightedTokens || 0) + acct.weightedTokens;
+  day.costCny = Number(day.costCny || 0) + acct.estCostCny;
+
+  if (!day.byUser) day.byUser = {};
+  const prevUser = day.byUser[userCode] || { requests: 0, weightedTokens: 0, costCny: 0 };
+  day.byUser[userCode] = {
+    requests: Number(prevUser.requests || 0) + 1,
+    weightedTokens: Number(prevUser.weightedTokens || 0) + acct.weightedTokens,
+    costCny: Number(prevUser.costCny || 0) + acct.estCostCny,
+  };
+
+  store.totalRequests = Number(store.totalRequests || 0) + 1;
+  store.totalWeightedTokens = Number(store.totalWeightedTokens || 0) + acct.weightedTokens;
+  store.totalCostCny = Number(store.totalCostCny || 0) + acct.estCostCny;
+  saveAiUsage(store);
+  return acct;
+}
+
+function getUserQuotaSnapshot(userCode, cfg = loadAiConfig()) {
+  const limitWeighted = Math.max(1, Number(cfg.dailyWeightedTokenLimit || 10000));
+  const aiEnabled = Boolean(cfg.enabled && cfg.apiKey.trim());
+  const dateKey = getMskDateKey();
+  const store = loadAiUsage();
+  const u = store.byDate?.[dateKey]?.byUser?.[userCode];
+  const usedWeighted = Math.max(0, Number(u?.weightedTokens || 0));
+  const todayRequests = Math.max(0, Number(u?.requests || 0));
+  const remainingPct = Math.max(0, Math.min(100, Math.round(((limitWeighted - usedWeighted) / limitWeighted) * 100)));
+  return {
+    enabled: aiEnabled,
+    usedWeighted,
+    limitWeighted,
+    remainingPct,
+    maxMessageChars: aiEnabled ? Number(cfg.maxMessageChars || 200) : 2000,
+    todayRequests,
+  };
+}
+
+function getUsageSummary(store = loadAiUsage()) {
+  const dateKey = getMskDateKey();
+  const day = store.byDate?.[dateKey];
+  return {
+    todayDate: dateKey,
+    todayRequests: Number(day?.requests || 0),
+    todayWeightedTokens: Number(day?.weightedTokens || 0),
+    todayCostCny: Number(day?.costCny || 0),
+    totalRequests: Number(store.totalRequests || 0),
+    totalWeightedTokens: Number(store.totalWeightedTokens || 0),
+    totalCostCny: Number(store.totalCostCny || 0),
+  };
+}
+
 function getChatAiMode() {
-  return process.env.DEEPSEEK_API_KEY && process.env.DEEPSEEK_CHAT_ENABLED === "1"
-    ? "deepseek"
-    : "human";
+  const cfg = loadAiConfig();
+  return cfg.enabled && Boolean(cfg.apiKey.trim()) ? "deepseek" : "human";
+}
+
+function extractLessonContextSnippet(contextLabel) {
+  if (!contextLabel || typeof contextLabel !== "string") return "";
+  ensureFreshContent();
+  if (!curriculumCache || !Array.isArray(curriculumCache.tracks)) return "";
+  const modPrefix = "Модуль:";
+  if (!contextLabel.startsWith(modPrefix)) return "";
+  const targetTitle = contextLabel.slice(modPrefix.length).trim();
+  if (!targetTitle) return "";
+
+  for (const track of curriculumCache.tracks) {
+    for (const sec of track.sections || []) {
+      for (const lesson of sec.lessons || []) {
+        if (lesson.title === targetTitle) {
+          const parts = [`Модуль: ${lesson.title}`, lesson.subtitle || ""];
+          let budget = 750;
+          for (const st of lesson.steps || []) {
+            if (budget <= 0) break;
+            const stLine = `[${st.title}]`;
+            parts.push(stLine);
+            budget -= stLine.length;
+            for (const b of st.blocks || []) {
+              if (budget <= 0) break;
+              let txt = "";
+              if (b.type === "paragraph" || b.type === "callout") txt = String(b.text || "");
+              else if (b.type === "formula") txt = String(b.latex || "");
+              if (txt) {
+                const slice = txt.slice(0, budget);
+                parts.push(slice);
+                budget -= slice.length;
+              }
+            }
+          }
+          return parts.filter(Boolean).join("\n").slice(0, 900);
+        }
+      }
+    }
+  }
+  return "";
+}
+
+function resolveChatCompletionsUrl(baseUrl) {
+  const clean = String(baseUrl || "https://api.deepseek.com").trim().replace(/\/+$/, "");
+  if (clean.endsWith("/chat/completions")) return clean;
+  return `${clean}/chat/completions`;
+}
+
+async function callDeepSeekCompletions(cfg, messages, maxTokens) {
+  const apiKey = String(cfg.apiKey || "").trim();
+  if (!apiKey) {
+    return { ok: false, status: 0, error: "API ключ не задан" };
+  }
+  const endpoint = resolveChatCompletionsUrl(cfg.baseUrl);
+  const startedAt = Date.now();
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 25000) : null;
+  try {
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: cfg.model || "deepseek-chat",
+        messages,
+        temperature: 0.35,
+        max_tokens: maxTokens,
+      }),
+      signal: controller ? controller.signal : undefined,
+    });
+    const latencyMs = Date.now() - startedAt;
+    let data = null;
+    try {
+      data = await resp.json();
+    } catch {
+      data = null;
+    }
+    if (!resp.ok) {
+      const apiErr =
+        data?.error?.message || data?.message || `HTTP ${resp.status}`;
+      return { ok: false, status: resp.status, error: String(apiErr).slice(0, 240), latencyMs };
+    }
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== "string" || !content.trim()) {
+      return { ok: false, status: resp.status, error: "Пустой ответ от модели", latencyMs };
+    }
+    return {
+      ok: true,
+      status: resp.status,
+      content: content.trim().slice(0, 3000),
+      usage: data?.usage || null,
+      model: data?.model || cfg.model,
+      latencyMs,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: err instanceof Error ? err.message : "Сетевая ошибка",
+      latencyMs: Date.now() - startedAt,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function resolveChatDisplayName(record, deviceId) {
@@ -828,55 +1169,56 @@ function buildEmptyChatThread(record, deviceId) {
   };
 }
 
-async function maybeReplyWithDeepSeek(thread) {
-  const apiKey = (process.env.DEEPSEEK_API_KEY || "").trim();
-  if (!apiKey || process.env.DEEPSEEK_CHAT_ENABLED !== "1") {
+async function maybeReplyWithDeepSeek(thread, latestContext, userCode) {
+  const cfg = loadAiConfig();
+  if (!cfg.enabled || !cfg.apiKey.trim()) {
     return null;
   }
-  try {
-    const recent = (Array.isArray(thread.messages) ? thread.messages : []).slice(-16);
-    const apiMessages = [
-      {
-        role: "system",
-        content:
-          "Ты — доброжелательный наставник платформы «ОлимпХимия» (подготовка к ВсОШ, Всесиб и МОШ по химии). Отвечай чётко, по делу и на русском языке. Помогай ученику разобраться с вопросами по теории, задачам и работе платформы.",
-      },
-      ...recent.map((m) => ({
-        role: m.sender === "user" ? "user" : "assistant",
-        content: m.context ? `[Контекст: ${m.context}]\n${m.text}` : m.text,
-      })),
-    ];
 
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 25000) : null;
-    try {
-      const resp = await fetch("https://api.deepseek.com/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: "deepseek-chat",
-          messages: apiMessages,
-          temperature: 0.4,
-          max_tokens: 900,
-        }),
-        signal: controller ? controller.signal : undefined,
-      });
-      if (!resp.ok) return null;
-      const data = await resp.json();
-      const content = data?.choices?.[0]?.message?.content;
-      if (typeof content === "string" && content.trim()) {
-        return content.trim().slice(0, 3000);
-      }
-      return null;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  } catch {
+  const quota = getUserQuotaSnapshot(userCode, cfg);
+  if (quota.usedWeighted >= quota.limitWeighted) {
+    return {
+      quotaExceeded: true,
+      escalateAdmin: true,
+      text: "Дневной заряд ИИ-наставника на сегодня исчерпан (обновится в 00:00 МСК). Твой вопрос передан первоадмину — он ответит здесь.",
+    };
+  }
+
+  const lessonSnippet = cfg.includeLessonContext ? extractLessonContextSnippet(latestContext || "") : "";
+  const systemContent = lessonSnippet
+    ? `${cfg.systemPrompt}\n\n[Текущий урок ученика для точного контекста]:\n${lessonSnippet}`
+    : cfg.systemPrompt;
+
+  const limitMsgs = Math.max(1, Number(cfg.historyMessages || 6));
+  const recent = (Array.isArray(thread.messages) ? thread.messages : []).slice(-limitMsgs);
+  const apiMessages = [
+    { role: "system", content: systemContent },
+    ...recent.map((m) => ({
+      role: m.sender === "user" ? "user" : "assistant",
+      content: m.context ? `[Где ученик: ${m.context}]\n${m.text}` : m.text,
+    })),
+  ];
+
+  const callRes = await callDeepSeekCompletions(cfg, apiMessages, Number(cfg.maxOutputTokens || 420));
+  if (!callRes.ok) {
     return null;
   }
+
+  const fallbackUsage = callRes.usage || {
+    prompt_cache_hit_tokens: Math.round(systemContent.length * 0.55),
+    prompt_cache_miss_tokens: Math.round(
+      recent.reduce((acc, m) => acc + String(m.text || "").length, 0) * 0.6
+    ),
+    completion_tokens: Math.round(callRes.content.length * 0.6),
+  };
+  recordAiUsage(userCode, fallbackUsage);
+
+  const hasCallAdmin = callRes.content.includes("[CALL_ADMIN]");
+  const cleaned = callRes.content.replace(/\[CALL_ADMIN\]/g, "").trim();
+  return {
+    text: cleaned || "Передал вопрос первоадмину — он скоро ответит здесь.",
+    escalateAdmin: hasCallAdmin,
+  };
 }
 
 function loadLatestApkMeta() {
@@ -1458,9 +1800,11 @@ export function createApiMiddleware() {
             }
           : buildEmptyChatThread(auth.record, auth.deviceId);
 
+        const cfg = loadAiConfig();
         sendJson(req, res, 200, {
           ok: true,
           mode: getChatAiMode(),
+          quota: getUserQuotaSnapshot(auth.record.code, cfg),
           thread,
         });
         return;
@@ -1471,17 +1815,22 @@ export function createApiMiddleware() {
         const auth = requireValidUser(req, res, keys);
         if (!auth) return;
 
+        const cfg = loadAiConfig();
+        const aiMode = cfg.enabled && Boolean(cfg.apiKey.trim()) ? "deepseek" : "human";
+        const maxLen = aiMode === "deepseek" ? Number(cfg.maxMessageChars || 200) : 2000;
+
         const body = await readJsonBody(req);
         const text = typeof body.text === "string" ? body.text.trim() : "";
-        if (text.length < 1 || text.length > 2000) {
+        if (text.length < 1 || text.length > maxLen) {
           sendJson(req, res, 400, {
             ok: false,
-            error: "Сообщение должно содержать от 1 до 2000 символов",
+            error: `Сообщение должно содержать от 1 до ${maxLen} символов`,
           });
           return;
         }
         const rawContext = typeof body.context === "string" ? body.context.trim() : "";
         const context = rawContext ? rawContext.slice(0, 240) : undefined;
+        const directToAdmin = body.escalate === true;
 
         const chats = loadSupportChats();
         const nowIso = new Date().toISOString();
@@ -1509,19 +1858,26 @@ export function createApiMiddleware() {
           messages,
         };
 
-        const aiText = await maybeReplyWithDeepSeek(thread);
-        if (aiText) {
-          const aiNow = new Date().toISOString();
-          thread.messages.push({
-            id: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
-            sender: "ai",
-            senderName: "ИИ-наставник",
-            text: aiText,
-            at: aiNow,
-          });
-          thread.updatedAt = aiNow;
-        } else {
+        if (directToAdmin || aiMode !== "deepseek") {
           thread.unreadByAdmin += 1;
+        } else {
+          const aiRes = await maybeReplyWithDeepSeek(thread, context, auth.record.code);
+          if (aiRes?.text) {
+            const aiNow = new Date().toISOString();
+            thread.messages.push({
+              id: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+              sender: "ai",
+              senderName: "ИИ-наставник",
+              text: aiRes.text,
+              at: aiNow,
+            });
+            thread.updatedAt = aiNow;
+            if (aiRes.escalateAdmin) {
+              thread.unreadByAdmin += 1;
+            }
+          } else {
+            thread.unreadByAdmin += 1;
+          }
         }
 
         if (thread.messages.length > 200) {
@@ -1533,7 +1889,8 @@ export function createApiMiddleware() {
 
         sendJson(req, res, 200, {
           ok: true,
-          mode: getChatAiMode(),
+          mode: aiMode,
+          quota: getUserQuotaSnapshot(auth.record.code, cfg),
           thread,
         });
         return;
@@ -1551,6 +1908,76 @@ export function createApiMiddleware() {
         }
 
         sendJson(req, res, 200, { ok: true });
+        return;
+      }
+
+      // Admin AI mentor configuration & live test
+      if (method === "GET" && pathname === "/api/admin/ai-config") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const cfg = loadAiConfig();
+        sendJson(req, res, 200, {
+          ok: true,
+          config: sanitizeAiConfigForClient(cfg),
+          usage: getUsageSummary(),
+          defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
+        });
+        return;
+      }
+
+      if (method === "PUT" && pathname === "/api/admin/ai-config") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const body = await readJsonBody(req);
+        const current = loadAiConfig();
+        const nextCfg = sanitizeAiConfigInput(body, current);
+        saveAiConfig(nextCfg);
+
+        sendJson(req, res, 200, {
+          ok: true,
+          config: sanitizeAiConfigForClient(nextCfg),
+          usage: getUsageSummary(),
+          defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/admin/ai-config/test") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const body = await readJsonBody(req);
+        const current = loadAiConfig();
+        const probeCfg = sanitizeAiConfigInput(body, current);
+
+        const resCall = await callDeepSeekCompletions(
+          probeCfg,
+          [
+            {
+              role: "system",
+              content: "Ты — олимпиадный преподаватель химии. Ответь в 1 короткое предложение.",
+            },
+            { role: "user", content: "Почему Cu(OH)2 растворяется в избытке NH3·H2O?" },
+          ],
+          120
+        );
+        if (!resCall.ok) {
+          sendJson(req, res, 200, {
+            ok: false,
+            latencyMs: resCall.latencyMs,
+            error: resCall.error || "Ошибка запроса к DeepSeek API",
+          });
+          return;
+        }
+        sendJson(req, res, 200, {
+          ok: true,
+          latencyMs: resCall.latencyMs,
+          model: resCall.model,
+          reply: resCall.content,
+          usage: resCall.usage,
+        });
         return;
       }
 
@@ -1662,6 +2089,76 @@ export function createApiMiddleware() {
         }
 
         sendJson(req, res, 200, { ok: true });
+        return;
+      }
+
+      // Admin AI mentor configuration & live test
+      if (method === "GET" && pathname === "/api/admin/ai-config") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const cfg = loadAiConfig();
+        sendJson(req, res, 200, {
+          ok: true,
+          config: sanitizeAiConfigForClient(cfg),
+          usage: getUsageSummary(),
+          defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
+        });
+        return;
+      }
+
+      if (method === "PUT" && pathname === "/api/admin/ai-config") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const body = await readJsonBody(req);
+        const current = loadAiConfig();
+        const nextCfg = sanitizeAiConfigInput(body, current);
+        saveAiConfig(nextCfg);
+
+        sendJson(req, res, 200, {
+          ok: true,
+          config: sanitizeAiConfigForClient(nextCfg),
+          usage: getUsageSummary(),
+          defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/admin/ai-config/test") {
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const body = await readJsonBody(req);
+        const current = loadAiConfig();
+        const probeCfg = sanitizeAiConfigInput(body, current);
+
+        const resCall = await callDeepSeekCompletions(
+          probeCfg,
+          [
+            {
+              role: "system",
+              content: "Ты — олимпиадный преподаватель химии. Ответь в 1 короткое предложение.",
+            },
+            { role: "user", content: "Почему Cu(OH)2 растворяется в избытке NH3·H2O?" },
+          ],
+          120
+        );
+        if (!resCall.ok) {
+          sendJson(req, res, 200, {
+            ok: false,
+            latencyMs: resCall.latencyMs,
+            error: resCall.error || "Ошибка запроса к DeepSeek API",
+          });
+          return;
+        }
+        sendJson(req, res, 200, {
+          ok: true,
+          latencyMs: resCall.latencyMs,
+          model: resCall.model,
+          reply: resCall.content,
+          usage: resCall.usage,
+        });
         return;
       }
 

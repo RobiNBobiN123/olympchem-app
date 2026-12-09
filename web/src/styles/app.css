@@ -4969,7 +4969,7 @@ html.is-tg-mini-app .phone-shell {
   background: #FFFFFF;
 }
 
-.chat-modal-panel .chat-composer {
+.chat-modal-panel > .chat-composer {
   padding-bottom: calc(10px + var(--app-safe-bottom));
 }
 
@@ -5432,4 +5432,223 @@ html.is-tg-mini-app .phone-shell {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* ==================== AI QUOTA, TYPING & ADMIN AI SETTINGS ==================== */
+.chat-quota-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  background: #F8FAFC;
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-quota-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #0369A1;
+}
+
+.chat-quota-pill.is-empty {
+  color: #B91C1C;
+}
+
+.chat-escalate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+  background: #FFFFFF;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.chat-escalate-btn.is-active {
+  border-color: #0084FF;
+  background: #EFF6FF;
+  color: #1D4ED8;
+}
+
+.chat-msg.is-pending {
+  opacity: 0.78;
+}
+
+.chat-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px;
+}
+
+.chat-typing-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ink-muted);
+  animation: chatBounce 1.1s infinite ease-in-out;
+}
+
+.chat-typing-dots span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.chat-typing-dots span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes chatBounce {
+  0%, 80%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.chat-composer-wrap {
+  flex-shrink: 0;
+  background: #FFFFFF;
+  border-top: 1.5px solid var(--border);
+}
+
+.chat-composer-wrap .chat-composer {
+  border-top: none;
+  padding-bottom: 6px;
+}
+
+.chat-modal-panel .chat-composer-wrap {
+  padding-bottom: calc(6px + var(--app-safe-bottom));
+}
+
+.chat-char-count {
+  padding: 0 14px 4px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.chat-char-count.is-limit {
+  color: #DC2626;
+}
+
+.ai-cfg-card {
+  background: #FFFFFF;
+  border: 2px solid var(--border);
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+.ai-cfg-head {
+  width: 100%;
+  padding: 11px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  background: #FFFFFF;
+  color: var(--ink);
+}
+
+.ai-cfg-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ai-cfg-head-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-cfg-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 14.5px;
+}
+
+.ai-cfg-status-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 900;
+}
+
+.ai-cfg-status-pill.is-on {
+  background: #DCFCE7;
+  color: #166534;
+}
+
+.ai-cfg-status-pill.is-off {
+  background: #F1F5F9;
+  color: var(--ink-muted);
+}
+
+.ai-cfg-usage-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.ai-cfg-body {
+  padding: 12px 14px 14px;
+  border-top: 1.5px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #F8FAFC;
+}
+
+.ai-cfg-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.ai-cfg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-cfg-test-res {
+  padding: 9px 11px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.ai-cfg-test-res.is-ok {
+  background: #EEFCE3;
+  border: 1.5px solid #A3E635;
+  color: #2B6B00;
+}
+
+.ai-cfg-test-res.is-err {
+  background: #FEF2F2;
+  border: 1.5px solid #FCA5A5;
+  color: #991B1B;
 }
