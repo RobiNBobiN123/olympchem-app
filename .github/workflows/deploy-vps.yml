@@ -21,21 +21,45 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_PASSWORD: ${{ secrets.VPS_PASSWORD }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
         run: |
-          if [ -n "$VPS_HOST" ] && { [ -n "$VPS_PASSWORD" ] || [ -n "$VPS_SSH_KEY" ]; }; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
+          RAW_HOST=$(printf '%s' "$VPS_HOST" | tr -d ' \t\r\n')
+          RAW_HOST=${RAW_HOST#https://}
+          RAW_HOST=${RAW_HOST#http://}
+          RAW_HOST=${RAW_HOST#*@}
+          RAW_HOST=${RAW_HOST%%/*}
+          RAW_PORT=$(printf '%s' "$VPS_PORT" | tr -d ' \t\r\n')
+          if [[ "$RAW_HOST" == *:* ]]; then
+            HOST_ONLY=${RAW_HOST%%:*}
+            HOST_PORT=${RAW_HOST##*:}
           else
+            HOST_ONLY=$RAW_HOST
+            HOST_PORT=""
+          fi
+          FINAL_PORT=${RAW_PORT:-${HOST_PORT:-22}}
+
+          if [ -z "$HOST_ONLY" ] || { [ -z "$VPS_PASSWORD" ] && [ -z "$VPS_SSH_KEY" ]; }; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "⚠️ Секреты VPS_HOST и VPS_PASSWORD (или VPS_SSH_KEY) ещё не добавлены в Settings → Secrets → Actions. Автодеплой на VPS пропущен." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+
+          if [[ "$HOST_ONLY" == *.cloudpub.ru ]]; then
+            echo "❌ Секрет VPS_HOST сейчас указывает на туннель cloudpub.ru ($HOST_ONLY) — он пробрасывает только HTTP (сайт), а не SSH! Укажите в Settings → Secrets → Actions → VPS_HOST реальный IPv4-адрес сервера из панели play2go." >&2
+            exit 1
+          fi
+
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+          echo "host=$HOST_ONLY" >> "$GITHUB_OUTPUT"
+          echo "port=$FINAL_PORT" >> "$GITHUB_OUTPUT"
 
       - name: Deploy latest code to VPS via SSH
         if: steps.check.outputs.configured == 'true'
         uses: appleboy/ssh-action@v1.2.0
         with:
-          host: ${{ secrets.VPS_HOST }}
+          host: ${{ steps.check.outputs.host }}
           username: ${{ secrets.VPS_USER || 'root' }}
-          port: ${{ secrets.VPS_PORT || 22 }}
+          port: ${{ steps.check.outputs.port }}
           password: ${{ secrets.VPS_PASSWORD }}
           key: ${{ secrets.VPS_SSH_KEY }}
           command_timeout: 5m

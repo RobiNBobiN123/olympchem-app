@@ -349,6 +349,8 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
     }
   };
 
+  const isOutdatedVps = Boolean(aiCfg && typeof aiCfg.primaryEnabled !== "boolean");
+
   const modeBadgeLabel =
     mode === "deepseek"
       ? aiCfg?.primaryEnabled && aiCfg?.hasPrimaryApiKey
@@ -389,7 +391,12 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
           <button
             type="button"
             className="ai-cfg-head"
-            onClick={() => setAiOpen((v) => !v)}
+            onClick={() =>
+              setAiOpen((v) => {
+                if (!v) void loadAiConfig();
+                return !v;
+              })
+            }
           >
             <div className="ai-cfg-head-left">
               <Bot size={18} strokeWidth={2.4} />
@@ -407,6 +414,7 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                     {aiUsage.todayCostCny.toFixed(4)}¥) · Всего: ~{aiUsage.totalCostCny.toFixed(4)}¥
                     {aiUsage.primaryStatus === "cooldown" &&
                       ` · AI Studio на паузе ${aiUsage.primaryCooldownSec ?? 60}с (идёт через DeepSeek)`}
+                    {aiUsage.primaryLastError && ` · Ошибка AI Studio`}
                   </div>
                 )}
               </div>
@@ -416,6 +424,17 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
 
           {aiOpen && (
             <div className="ai-cfg-body">
+              {isOutdatedVps && (
+                <div className="ai-cfg-warn-box is-err">
+                  ⚠️ Сервер VPS ещё работает на старой версии без Google AI Studio. Обновите VPS (проверьте секреты и лог Deploy to VPS в GitHub Actions).
+                </div>
+              )}
+              {aiUsage?.primaryLastError && (
+                <div className="ai-cfg-warn-box is-err">
+                  Последняя ошибка AI Studio: {aiUsage.primaryLastError}
+                </div>
+              )}
+
               <label className="ai-cfg-check">
                 <input
                   type="checkbox"
@@ -447,7 +466,7 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                 <label className="ai-cfg-check">
                   <input
                     type="checkbox"
-                    checked={aiCfg.primaryEnabled}
+                    checked={Boolean(aiCfg.primaryEnabled)}
                     onChange={(e) =>
                       setAiCfg({ ...aiCfg, primaryEnabled: e.target.checked })
                     }
@@ -477,7 +496,7 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                     <input
                       type="text"
                       className="ed-input is-mono"
-                      value={aiCfg.primaryBaseUrl}
+                      value={aiCfg.primaryBaseUrl || "https://generativelanguage.googleapis.com/v1beta/openai"}
                       onChange={(e) => setAiCfg({ ...aiCfg, primaryBaseUrl: e.target.value })}
                     />
                   </label>
@@ -488,7 +507,7 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                       type="text"
                       className="ed-input is-mono"
                       list="gemini-models-list"
-                      value={aiCfg.primaryModel}
+                      value={aiCfg.primaryModel || "gemini-3.8-flash"}
                       onChange={(e) => setAiCfg({ ...aiCfg, primaryModel: e.target.value })}
                     />
                     <datalist id="gemini-models-list">
@@ -768,6 +787,17 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                   >
                     <div className="chat-msg-meta">
                       <span className="chat-msg-sender">{senderLabel}</span>
+                      {m.sender === "ai" && m.aiProvider && (
+                        <span
+                          className={`chat-ai-provider-pill ${
+                            m.aiProvider === "primary" ? "is-primary" : "is-fallback"
+                          }`}
+                          title={m.aiModel || (m.aiProvider === "primary" ? "Google AI Studio" : "DeepSeek")}
+                        >
+                          {m.aiProvider === "primary" ? "Gemini" : "DeepSeek"}
+                          {m.aiModel ? ` · ${m.aiModel}` : ""}
+                        </span>
+                      )}
                       {timeStr && <span className="chat-msg-time">{timeStr}</span>}
                     </div>
                     {isStudent && m.context && (

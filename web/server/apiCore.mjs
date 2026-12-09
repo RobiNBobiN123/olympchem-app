@@ -1592,6 +1592,7 @@ async function maybeReplyWithDeepSeek(
     text: cleaned || "Передал вопрос первоадмину — он скоро ответит здесь.",
     escalateAdmin: hasCallAdmin,
     provider: usedProvider,
+    model: String(callRes.model || (usedProvider === "primary" ? cfg.primaryModel : cfg.model) || "").slice(0, 80),
   };
 }
 
@@ -2277,6 +2278,8 @@ export function createApiMiddleware() {
               sender: "ai",
               senderName: "ИИ-наставник",
               text: aiRes.text,
+              ...(aiRes.provider ? { aiProvider: aiRes.provider } : {}),
+              ...(aiRes.model ? { aiModel: String(aiRes.model).slice(0, 80) } : {}),
               at: aiNow,
             });
             thread.updatedAt = aiNow;
@@ -2538,97 +2541,6 @@ export function createApiMiddleware() {
         }
 
         sendJson(req, res, 200, { ok: true });
-        return;
-      }
-
-      // Admin AI mentor configuration & live test
-      if (method === "GET" && pathname === "/api/admin/ai-config") {
-        const keys = loadKeysStore();
-        if (!requireAdmin(req, res, keys)) return;
-
-        const cfg = loadAiConfig();
-        sendJson(req, res, 200, {
-          ok: true,
-          config: sanitizeAiConfigForClient(cfg),
-          usage: getUsageSummary(loadAiUsage(), cfg),
-          defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
-        });
-        return;
-      }
-
-      if (method === "PUT" && pathname === "/api/admin/ai-config") {
-        const keys = loadKeysStore();
-        if (!requireAdmin(req, res, keys)) return;
-
-        const body = await readJsonBody(req);
-        const current = loadAiConfig();
-        const nextCfg = sanitizeAiConfigInput(body, current);
-        saveAiConfig(nextCfg);
-        primaryCooldownUntilMs = 0;
-        primaryConsecutive429 = 0;
-        primaryLastError = "";
-
-        sendJson(req, res, 200, {
-          ok: true,
-          config: sanitizeAiConfigForClient(nextCfg),
-          usage: getUsageSummary(loadAiUsage(), nextCfg),
-          defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
-        });
-        return;
-      }
-
-      if (method === "POST" && pathname === "/api/admin/ai-config/test") {
-        const keys = loadKeysStore();
-        if (!requireAdmin(req, res, keys)) return;
-
-        const body = await readJsonBody(req);
-        const current = loadAiConfig();
-        const probeCfg = sanitizeAiConfigInput(body, current);
-        const target = body.target === "primary" ? "primary" : "fallback";
-
-        const endpointUrl =
-          target === "primary" ? probeCfg.primaryBaseUrl : probeCfg.baseUrl;
-        const probeKey =
-          target === "primary" ? probeCfg.primaryApiKey : probeCfg.apiKey;
-        const probeModel =
-          target === "primary" ? probeCfg.primaryModel : probeCfg.model;
-
-        const resCall = await callOpenAiCompatible(
-          endpointUrl,
-          probeKey,
-          probeModel,
-          [
-            {
-              role: "system",
-              content: "Ты — олимпиадный преподаватель химии. Ответь в 1 короткое предложение.",
-            },
-            { role: "user", content: "Почему Cu(OH)2 растворяется в избытке NH3·H2O?" },
-          ],
-          120,
-          20000
-        );
-        if (!resCall.ok) {
-          sendJson(req, res, 200, {
-            ok: false,
-            target,
-            latencyMs: resCall.latencyMs,
-            error: resCall.error || "Ошибка запроса к API",
-          });
-          return;
-        }
-        if (target === "primary") {
-          primaryCooldownUntilMs = 0;
-          primaryConsecutive429 = 0;
-          primaryLastError = "";
-        }
-        sendJson(req, res, 200, {
-          ok: true,
-          target,
-          latencyMs: resCall.latencyMs,
-          model: resCall.model,
-          reply: resCall.content,
-          usage: resCall.usage,
-        });
         return;
       }
 

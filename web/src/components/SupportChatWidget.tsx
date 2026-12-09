@@ -353,6 +353,17 @@ export function SupportChatWidget({
                     >
                       <div className="chat-msg-meta">
                         <span className="chat-msg-sender">{senderLabel}</span>
+                        {isAdminSession && m.sender === "ai" && m.aiProvider && (
+                          <span
+                            className={`chat-ai-provider-pill ${
+                              m.aiProvider === "primary" ? "is-primary" : "is-fallback"
+                            }`}
+                            title={m.aiModel || (m.aiProvider === "primary" ? "Google AI Studio" : "DeepSeek")}
+                          >
+                            {m.aiProvider === "primary" ? "Gemini" : "DeepSeek"}
+                            {m.aiModel ? ` · ${m.aiModel}` : ""}
+                          </span>
+                        )}
                         {timeStr && <span className="chat-msg-time">{timeStr}</span>}
                       </div>
                       {isUser && m.context && (
