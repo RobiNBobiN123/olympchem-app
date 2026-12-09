@@ -1,0 +1,60 @@
+name: Deploy to VPS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check VPS SSH secrets
+        id: check
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PASSWORD: ${{ secrets.VPS_PASSWORD }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -n "$VPS_HOST" ] && { [ -n "$VPS_PASSWORD" ] || [ -n "$VPS_SSH_KEY" ]; }; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "⚠️ Секреты VPS_HOST и VPS_PASSWORD (или VPS_SSH_KEY) ещё не добавлены в Settings → Secrets → Actions. Автодеплой на VPS пропущен." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Deploy latest code to VPS via SSH
+        if: steps.check.outputs.configured == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER || 'root' }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 5m
+          script: |
+            set -e
+            cd /root/olympchem-app
+            git fetch origin main
+            git reset --hard origin/main
+            cd /root/olympchem-app/web
+            npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+            npm run build
+            mkdir -p /opt/olympchem/dist /opt/olympchem/server
+            cp -r /root/olympchem-app/web/dist/. /opt/olympchem/dist/
+            cp -r /root/olympchem-app/web/server/. /opt/olympchem/server/
+            systemctl restart olympchem
+            sleep 2
+            systemctl is-active olympchem
+
+      - name: Write summary
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          echo "✅ VPS успешно обновлён, фронтенд собран и сервис olympchem перезапущен!" >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,9 @@
 name: Build Android APK
 
 on:
+  push:
+    tags:
+      - "apk-v*"
   workflow_dispatch:
     inputs:
       version_name:
@@ -56,16 +59,40 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build web assets for APK
+      - name: Resolve build parameters
         env:
           INPUT_API_URL: ${{ inputs.api_base_url }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_CHANGELOG: ${{ inputs.changelog }}
+          INPUT_MANDATORY: ${{ inputs.mandatory }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ -n "$INPUT_API_URL" ]; then
-            echo "VITE_API_BASE_URL=$INPUT_API_URL" > .env.apk
-            npm run build:apk-web
+          API_URL="${INPUT_API_URL:-https://moderately-modern-wasp.cloudpub.ru}"
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            RAW_VER="${REF_NAME#apk-v}"
+            VERSION_NAME="${RAW_VER:-1.1.0}"
+            CHANGELOG=$(git log -1 --pretty=%s || echo "Обновление приложения")
+            MANDATORY="false"
           else
-            npm run build
+            VERSION_NAME="${INPUT_VERSION_NAME:-1.1.0}"
+            CHANGELOG="${INPUT_CHANGELOG:-Исправления и улучшения}"
+            MANDATORY="${INPUT_MANDATORY:-false}"
           fi
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          {
+            echo "APK_API_URL=$API_URL"
+            echo "APK_VERSION_CODE=$VERSION_CODE"
+            echo "APK_VERSION_NAME=$VERSION_NAME"
+            echo "APK_CHANGELOG=$CHANGELOG"
+            echo "APK_MANDATORY=$MANDATORY"
+          } >> "$GITHUB_ENV"
+
+      - name: Build web assets for APK
+        run: |
+          echo "VITE_API_BASE_URL=$APK_API_URL" > .env.apk
+          npm run build:apk-web
 
       - name: Sync Capacitor Android
         run: npx cap sync android
@@ -84,14 +111,8 @@ jobs:
           KEYSTORE_B64: ${{ secrets.APK_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.APK_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
-          INPUT_VERSION_NAME: ${{ inputs.version_name }}
         run: |
           chmod +x gradlew
-          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
-          VERSION_NAME="${INPUT_VERSION_NAME:-1.1.0}"
-          echo "APK_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
-          echo "APK_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-
           if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > /tmp/olympchem-release.jks
             export ANDROID_KEYSTORE_PATH=/tmp/olympchem-release.jks
@@ -99,19 +120,19 @@ jobs:
             export ANDROID_KEY_ALIAS="${KEY_ALIAS:-olympchem}"
             export ANDROID_KEY_PASSWORD="$KEYSTORE_PASS"
             ./gradlew assembleRelease \
-              -PappVersionCode="$VERSION_CODE" \
-              -PappVersionName="$VERSION_NAME" \
+              -PappVersionCode="$APK_VERSION_CODE" \
+              -PappVersionName="$APK_VERSION_NAME" \
               --no-daemon
             cp app/build/outputs/apk/release/app-release.apk ../olympchem-latest.apk
             rm -f /tmp/olympchem-release.jks
-            echo "Built SIGNED release APK v$VERSION_NAME ($VERSION_CODE)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Built SIGNED release APK v$APK_VERSION_NAME ($APK_VERSION_CODE)" >> "$GITHUB_STEP_SUMMARY"
           else
             ./gradlew assembleDebug \
-              -PappVersionCode="$VERSION_CODE" \
-              -PappVersionName="$VERSION_NAME" \
+              -PappVersionCode="$APK_VERSION_CODE" \
+              -PappVersionName="$APK_VERSION_NAME" \
               --no-daemon
             cp app/build/outputs/apk/debug/app-debug.apk ../olympchem-latest.apk
-            echo "⚠️ Секрет APK_KEYSTORE_BASE64 не задан — собран debug APK v$VERSION_NAME ($VERSION_CODE). Для единой подписи автообновлений добавьте APK_KEYSTORE_BASE64 и APK_KEYSTORE_PASSWORD в Secrets." >> "$GITHUB_STEP_SUMMARY"
+            echo "⚠️ Секрет APK_KEYSTORE_BASE64 не задан — собран debug APK v$APK_VERSION_NAME ($APK_VERSION_CODE)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload APK artifact
@@ -121,26 +142,23 @@ jobs:
           path: web/olympchem-latest.apk
 
       - name: Publish APK to VPS for in-app auto-update
-        if: ${{ inputs.publish_to_vps }}
+        if: ${{ github.event_name == 'push' || inputs.publish_to_vps }}
         env:
           VPS_KEY: ${{ secrets.VPS_ROOT_ADMIN_KEY }}
-          BASE_URL: ${{ inputs.api_base_url }}
-          CHANGELOG: ${{ inputs.changelog }}
-          MANDATORY: ${{ inputs.mandatory }}
         run: |
           if [ -z "$VPS_KEY" ]; then
-            echo "⚠️ Секрет VPS_ROOT_ADMIN_KEY не задан — авто-публикация на VPS пропущена. Добавьте секрет VPS_ROOT_ADMIN_KEY в настройках репозитория." >> "$GITHUB_STEP_SUMMARY"
+            echo "⚠️ Секрет VPS_ROOT_ADMIN_KEY не задан — авто-публикация на VPS пропущена." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           UPLOAD_URL=$(python3 -c '
           import os, urllib.parse
-          base = os.environ["BASE_URL"].rstrip("/")
+          base = os.environ["APK_API_URL"].rstrip("/")
           params = {
               "versionCode": os.environ["APK_VERSION_CODE"],
               "versionName": os.environ["APK_VERSION_NAME"],
-              "changelog": os.environ.get("CHANGELOG", ""),
-              "mandatory": "1" if os.environ.get("MANDATORY") == "true" else "0",
+              "changelog": os.environ.get("APK_CHANGELOG", ""),
+              "mandatory": "1" if os.environ.get("APK_MANDATORY") == "true" else "0",
           }
           print(f"{base}/api/admin/app-update/upload?{urllib.parse.urlencode(params)}")
           ')
