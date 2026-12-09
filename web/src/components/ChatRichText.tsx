@@ -6,7 +6,7 @@ interface ChatRichTextProps {
   text: string;
 }
 
-type Segment =
+export type ChatSegment =
   | { kind: "text"; text: string }
   | { kind: "smiles"; smiles: string; label?: string; raw: string };
 
@@ -20,40 +20,96 @@ function isValidSmiles(smiles: string): boolean {
   }
 }
 
-function splitSmilesSegments(input: string): Segment[] {
-  const tokenRe =
-    /```smiles\s*\r?\n([\s\S]*?)\r?\n```|\[SMILES:([^\]|]+?)(?:\|([^\]]*))?\]/gi;
-  const out: Segment[] = [];
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
+function parseSmilesPayload(rawBody: string): { smiles: string; label?: string } {
+  const lastPipe = rawBody.lastIndexOf("|");
+  const rawSmiles = lastPipe >= 0 ? rawBody.slice(0, lastPipe) : rawBody;
+  const smiles = rawSmiles.trim().replace(/^['"`]+|['"`]+$/g, "").trim();
+  const label = lastPipe >= 0 ? rawBody.slice(lastPipe + 1).trim() || undefined : undefined;
+  return { smiles, label };
+}
 
-  while ((match = tokenRe.exec(input)) !== null) {
-    if (match.index > lastIndex) {
-      out.push({ kind: "text", text: input.slice(lastIndex, match.index) });
+export function splitSmilesSegments(input: string): ChatSegment[] {
+  const out: ChatSegment[] = [];
+  let textBuf = "";
+  let i = 0;
+
+  const flushText = () => {
+    if (textBuf) {
+      out.push({ kind: "text", text: textBuf });
+      textBuf = "";
     }
+  };
 
-    if (match[1] !== undefined) {
-      const lines = match[1]
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      for (const line of lines) {
-        const pipeIdx = line.indexOf("|");
-        const smiles = (pipeIdx >= 0 ? line.slice(0, pipeIdx) : line).trim();
-        const label = pipeIdx >= 0 ? line.slice(pipeIdx + 1).trim() : undefined;
-        out.push({ kind: "smiles", smiles, label, raw: line });
+  while (i < input.length) {
+    // 1. Check fenced ```smiles ... ``` block
+    if (input[i] === "`" && input.slice(i, i + 10).toLowerCase().startsWith("```smiles")) {
+      const fenceMatch = input.slice(i).match(/^```smiles[ \t]*\r?\n([\s\S]*?)\r?\n```/i);
+      if (fenceMatch) {
+        flushText();
+        const lines = fenceMatch[1]
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        for (const line of lines) {
+          const { smiles, label } = parseSmilesPayload(line);
+          if (smiles) {
+            out.push({ kind: "smiles", smiles, label, raw: line });
+          }
+        }
+        i += fenceMatch[0].length;
+        continue;
       }
-    } else {
-      const smiles = (match[2] || "").trim();
-      const label = match[3] ? match[3].trim() : undefined;
-      out.push({ kind: "smiles", smiles, label, raw: match[0] });
     }
-    lastIndex = match.index + match[0].length;
+
+    // 2. Check [SMILES:...] or `[SMILES:...]` with balanced square brackets
+    const startsWithQuotedTag =
+      input[i] === "`" && input.slice(i + 1, i + 9).toUpperCase() === "[SMILES:";
+    const startsWithTag = input.slice(i, i + 8).toUpperCase() === "[SMILES:";
+
+    if (startsWithQuotedTag || startsWithTag) {
+      const tagStart = startsWithQuotedTag ? i + 1 : i;
+      let depth = 1;
+      let j = tagStart + 8;
+      let closingIdx = -1;
+
+      while (j < input.length) {
+        const ch = input[j];
+        if (ch === "[") {
+          depth++;
+        } else if (ch === "]") {
+          depth--;
+          if (depth === 0) {
+            closingIdx = j;
+            break;
+          }
+        }
+        j++;
+      }
+
+      if (closingIdx !== -1) {
+        flushText();
+        const rawBody = input.slice(tagStart + 8, closingIdx);
+        let endIdx = closingIdx + 1;
+        if (startsWithQuotedTag && input[endIdx] === "`") {
+          endIdx += 1;
+        }
+        const { smiles, label } = parseSmilesPayload(rawBody);
+        out.push({
+          kind: "smiles",
+          smiles,
+          label,
+          raw: input.slice(i, endIdx),
+        });
+        i = endIdx;
+        continue;
+      }
+    }
+
+    textBuf += input[i];
+    i++;
   }
 
-  if (lastIndex < input.length) {
-    out.push({ kind: "text", text: input.slice(lastIndex) });
-  }
+  flushText();
   return out;
 }
 
@@ -101,7 +157,6 @@ export function ChatRichText({ text }: ChatRichTextProps) {
 
     const trimmed = seg.text.trim();
     if (!trimmed) {
-      // Allow spaces between SMILES tags to keep grouping intact
       if (molBatch.length === 0) {
         nodes.push(<ChemRichText key={`txt-${idx}`} text={seg.text} />);
       }
