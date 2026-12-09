@@ -837,7 +837,7 @@ function getDefaultAiConfig() {
     primaryBaseUrl: (
       process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai"
     ).trim(),
-    primaryModel: (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim(),
+    primaryModel: (process.env.GEMINI_MODEL || "gemini-3.8-flash").trim(),
     dailyWeightedTokenLimit: 10000,
     maxMessageChars: 200,
     maxOutputTokens: 420,

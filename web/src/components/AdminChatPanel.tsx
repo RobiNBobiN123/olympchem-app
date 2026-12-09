@@ -492,10 +492,11 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                       onChange={(e) => setAiCfg({ ...aiCfg, primaryModel: e.target.value })}
                     />
                     <datalist id="gemini-models-list">
+                      <option value="gemini-4-hydrogen" />
+                      <option value="gemini-3.8-flash" />
+                      <option value="gemini-3.6-flash" />
+                      <option value="gemini-3.5-flash-lite" />
                       <option value="gemini-2.5-flash" />
-                      <option value="gemini-2.5-flash-lite" />
-                      <option value="gemini-2.0-flash" />
-                      <option value="gemini-3-flash-preview" />
                     </datalist>
                   </label>
                 </div>
