@@ -5238,7 +5238,7 @@ html.is-tg-mini-app .phone-shell {
 }
 
 .admin-chat-messages {
-  min-height: 300px;
+  min-height: 140px;
   max-height: 460px;
 }
 

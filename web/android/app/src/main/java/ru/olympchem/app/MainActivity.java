@@ -30,8 +30,9 @@ public class MainActivity extends BridgeActivity {
                 Insets bars = insets.getInsets(
                         WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
                 );
-                Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
-                v.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+                boolean imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
+                int bottomInset = imeVisible ? 0 : bars.bottom;
+                v.setPadding(bars.left, bars.top, bars.right, bottomInset);
                 return WindowInsetsCompat.CONSUMED;
             });
             ViewCompat.requestApplyInsets(content);
