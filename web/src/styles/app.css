@@ -5676,3 +5676,28 @@ html.is-tg-mini-app .phone-shell {
   background: transparent;
   box-shadow: none;
 }
+
+.ai-cfg-subbox {
+  background: #FFFFFF;
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-cfg-subbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ai-cfg-subbox-title {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 13px;
+  color: var(--ink);
+}

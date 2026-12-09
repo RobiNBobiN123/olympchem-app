@@ -78,14 +78,15 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  // DeepSeek AI Mentor config state
+  // DeepSeek + AI Studio Mentor config state
   const [aiOpen, setAiOpen] = useState(false);
   const [aiCfg, setAiCfg] = useState<AdminAiConfigView | null>(null);
   const [aiUsage, setAiUsage] = useState<AdminAiUsageSummary | null>(null);
   const [defaultPrompt, setDefaultPrompt] = useState("");
   const [apiKeyInput, setApiKeyInput] = useState("");
+  const [primaryKeyInput, setPrimaryKeyInput] = useState("");
   const [aiSaving, setAiSaving] = useState(false);
-  const [aiTesting, setAiTesting] = useState(false);
+  const [aiTestingTarget, setAiTestingTarget] = useState<"primary" | "fallback" | null>(null);
   const [aiNotice, setAiNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -289,11 +290,16 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
       const res = await saveAdminAiConfig(session.code, {
         ...aiCfg,
         ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
+        ...(primaryKeyInput.trim() ? { primaryApiKey: primaryKeyInput.trim() } : {}),
       });
       setAiCfg(res.config);
       setAiUsage(res.usage);
       setApiKeyInput("");
-      setMode(res.config.enabled && res.config.hasApiKey ? "deepseek" : "human");
+      setPrimaryKeyInput("");
+      const active =
+        res.config.enabled &&
+        (res.config.hasApiKey || (res.config.primaryEnabled && res.config.hasPrimaryApiKey));
+      setMode(active ? "deepseek" : "human");
       setAiNotice({ ok: true, text: "Настройки ИИ-наставника сохранены!" });
     } catch (err) {
       setAiNotice({
@@ -305,25 +311,32 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
     }
   };
 
-  const handleTestAi = async () => {
-    if (!aiCfg || aiTesting) return;
-    setAiTesting(true);
+  const handleTestAi = async (target: "primary" | "fallback") => {
+    if (!aiCfg || aiTestingTarget) return;
+    setAiTestingTarget(target);
     setAiNotice(null);
     try {
       const res = await testAdminAiConfig(session.code, {
+        target,
         ...(apiKeyInput.trim() ? { apiKey: apiKeyInput.trim() } : {}),
         baseUrl: aiCfg.baseUrl,
         model: aiCfg.model,
+        ...(primaryKeyInput.trim() ? { primaryApiKey: primaryKeyInput.trim() } : {}),
+        primaryBaseUrl: aiCfg.primaryBaseUrl,
+        primaryModel: aiCfg.primaryModel,
       });
+      const label = target === "primary" ? "AI Studio" : "DeepSeek";
+      const usedModel = target === "primary" ? aiCfg.primaryModel : aiCfg.model;
       if (res.ok) {
         setAiNotice({
           ok: true,
-          text: `API отвечает (${res.latencyMs ?? 0} мс, ${res.model ?? aiCfg.model}): «${res.reply}»`,
+          text: `${label} отвечает (${res.latencyMs ?? 0} мс, ${res.model ?? usedModel}): «${res.reply}»`,
         });
+        void loadAiConfig();
       } else {
         setAiNotice({
           ok: false,
-          text: `Ошибка API: ${res.error || "нет ответа"}`,
+          text: `Ошибка ${label}: ${res.error || "нет ответа"}`,
         });
       }
     } catch (err) {
@@ -332,14 +345,21 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
         text: err instanceof Error ? err.message : "Ошибка проверки API",
       });
     } finally {
-      setAiTesting(false);
+      setAiTestingTarget(null);
     }
   };
 
   const modeBadgeLabel =
     mode === "deepseek"
-      ? "Режим: ИИ-наставник DeepSeek активен"
+      ? aiCfg?.primaryEnabled && aiCfg?.hasPrimaryApiKey
+        ? "Режим: AI Studio (0¥) → DeepSeek резерв"
+        : "Режим: ИИ-наставник DeepSeek активен"
       : "Режим: отвечает первоадмин";
+
+  const isAiOn = Boolean(
+    aiCfg?.enabled &&
+      (aiCfg.hasApiKey || (aiCfg.primaryEnabled && aiCfg.hasPrimaryApiKey))
+  );
 
   return (
     <div className="admin-chat-panel">
@@ -363,7 +383,7 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
         </button>
       </div>
 
-      {/* DeepSeek AI Mentor Configuration Card */}
+      {/* DeepSeek + AI Studio Mentor Configuration Card */}
       {aiCfg && (
         <div className="ai-cfg-card">
           <button
@@ -375,19 +395,18 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
               <Bot size={18} strokeWidth={2.4} />
               <div className="ai-cfg-head-titles">
                 <div className="ai-cfg-title-row">
-                  <span>ИИ-наставник (DeepSeek)</span>
-                  <span
-                    className={`ai-cfg-status-pill ${
-                      aiCfg.enabled && aiCfg.hasApiKey ? "is-on" : "is-off"
-                    }`}
-                  >
-                    {aiCfg.enabled && aiCfg.hasApiKey ? "ВКЛ" : "ВЫКЛ"}
+                  <span>ИИ-наставник (AI Studio + DeepSeek)</span>
+                  <span className={`ai-cfg-status-pill ${isAiOn ? "is-on" : "is-off"}`}>
+                    {isAiOn ? "ВКЛ" : "ВЫКЛ"}
                   </span>
                 </div>
                 {aiUsage && (
                   <div className="ai-cfg-usage-sub">
-                    Сегодня: {aiUsage.todayRequests} запр. · ~{aiUsage.todayCostCny.toFixed(4)} ¥ · Всего: ~
-                    {aiUsage.totalCostCny.toFixed(4)} ¥
+                    Сегодня: {aiUsage.todayPrimaryRequests ?? 0} (AI Studio 0¥) +{" "}
+                    {aiUsage.todayFallbackRequests ?? aiUsage.todayRequests} (DeepSeek ~
+                    {aiUsage.todayCostCny.toFixed(4)}¥) · Всего: ~{aiUsage.totalCostCny.toFixed(4)}¥
+                    {aiUsage.primaryStatus === "cooldown" &&
+                      ` · AI Studio на паузе ${aiUsage.primaryCooldownSec ?? 60}с (идёт через DeepSeek)`}
                   </div>
                 )}
               </div>
@@ -403,57 +422,151 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                   checked={aiCfg.enabled}
                   onChange={(e) => setAiCfg({ ...aiCfg, enabled: e.target.checked })}
                 />
-                <span>Включить автоответы ИИ-наставника для учеников</span>
+                <span>Включить автоответы ИИ-наставника для учеников и админа</span>
               </label>
+
+              {/* 1. Primary: Google AI Studio (Free tier) */}
+              <div className="ai-cfg-subbox">
+                <div className="ai-cfg-subbox-head">
+                  <span className="ai-cfg-subbox-title">
+                    1. Основной: Google AI Studio (бесплатный лимит)
+                  </span>
+                  <button
+                    type="button"
+                    className="mini-chip-btn"
+                    disabled={Boolean(aiTestingTarget)}
+                    onClick={() => void handleTestAi("primary")}
+                  >
+                    <Sparkles size={13} />
+                    <span>
+                      {aiTestingTarget === "primary" ? "Проверка…" : "Проверить AI Studio"}
+                    </span>
+                  </button>
+                </div>
+
+                <label className="ai-cfg-check">
+                  <input
+                    type="checkbox"
+                    checked={aiCfg.primaryEnabled}
+                    onChange={(e) =>
+                      setAiCfg({ ...aiCfg, primaryEnabled: e.target.checked })
+                    }
+                  />
+                  <span>Сначала пробовать AI Studio, при ошибке 429 переключаться на DeepSeek</span>
+                </label>
+
+                <div className="ed-row-3">
+                  <label className="ed-field">
+                    <span>
+                      AI Studio Key{" "}
+                      {aiCfg.hasPrimaryApiKey ? `(${aiCfg.primaryApiKeyMasked})` : "(не задан)"}
+                    </span>
+                    <input
+                      type="password"
+                      className="ed-input is-mono"
+                      placeholder={
+                        aiCfg.hasPrimaryApiKey ? "Оставьте пустым, чтобы не менять" : "AIza..."
+                      }
+                      value={primaryKeyInput}
+                      onChange={(e) => setPrimaryKeyInput(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="ed-field">
+                    <span>Base URL</span>
+                    <input
+                      type="text"
+                      className="ed-input is-mono"
+                      value={aiCfg.primaryBaseUrl}
+                      onChange={(e) => setAiCfg({ ...aiCfg, primaryBaseUrl: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="ed-field">
+                    <span>Модель Gemini</span>
+                    <input
+                      type="text"
+                      className="ed-input is-mono"
+                      list="gemini-models-list"
+                      value={aiCfg.primaryModel}
+                      onChange={(e) => setAiCfg({ ...aiCfg, primaryModel: e.target.value })}
+                    />
+                    <datalist id="gemini-models-list">
+                      <option value="gemini-2.5-flash" />
+                      <option value="gemini-2.5-flash-lite" />
+                      <option value="gemini-2.0-flash" />
+                      <option value="gemini-3-flash-preview" />
+                    </datalist>
+                  </label>
+                </div>
+              </div>
+
+              {/* 2. Fallback: DeepSeek */}
+              <div className="ai-cfg-subbox">
+                <div className="ai-cfg-subbox-head">
+                  <span className="ai-cfg-subbox-title">
+                    2. Резервный: DeepSeek (включается сам при 429)
+                  </span>
+                  <button
+                    type="button"
+                    className="mini-chip-btn"
+                    disabled={Boolean(aiTestingTarget)}
+                    onClick={() => void handleTestAi("fallback")}
+                  >
+                    <Sparkles size={13} />
+                    <span>
+                      {aiTestingTarget === "fallback" ? "Проверка…" : "Проверить DeepSeek"}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="ed-row-3">
+                  <label className="ed-field">
+                    <span>
+                      DeepSeek Key {aiCfg.hasApiKey ? `(${aiCfg.apiKeyMasked})` : "(не задан)"}
+                    </span>
+                    <input
+                      type="password"
+                      className="ed-input is-mono"
+                      placeholder={
+                        aiCfg.hasApiKey ? "Оставьте пустым, чтобы не менять" : "sk-... или UUID"
+                      }
+                      value={apiKeyInput}
+                      onChange={(e) => setApiKeyInput(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="ed-field">
+                    <span>Base URL</span>
+                    <input
+                      type="text"
+                      className="ed-input is-mono"
+                      value={aiCfg.baseUrl}
+                      onChange={(e) => setAiCfg({ ...aiCfg, baseUrl: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="ed-field">
+                    <span>Модель DeepSeek</span>
+                    <input
+                      type="text"
+                      className="ed-input is-mono"
+                      list="deepseek-models-list"
+                      value={aiCfg.model}
+                      onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
+                    />
+                    <datalist id="deepseek-models-list">
+                      <option value="deepseek-chat" />
+                      <option value="deepseek-flash" />
+                      <option value="deepseek-reasoner" />
+                    </datalist>
+                  </label>
+                </div>
+              </div>
 
               <div className="ed-row-2">
                 <label className="ed-field">
-                  <span>
-                    API-ключ {aiCfg.hasApiKey ? `(сохранён: ${aiCfg.apiKeyMasked})` : "(не задан)"}
-                  </span>
-                  <input
-                    type="password"
-                    className="ed-input is-mono"
-                    placeholder={
-                      aiCfg.hasApiKey
-                        ? "Оставьте пустым, чтобы не менять"
-                        : "Вставьте DeepSeek / proxy API key"
-                    }
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                  />
-                </label>
-
-                <label className="ed-field">
-                  <span>Base URL</span>
-                  <input
-                    type="text"
-                    className="ed-input is-mono"
-                    value={aiCfg.baseUrl}
-                    onChange={(e) => setAiCfg({ ...aiCfg, baseUrl: e.target.value })}
-                  />
-                </label>
-              </div>
-
-              <div className="ed-row-3">
-                <label className="ed-field">
-                  <span>Модель</span>
-                  <input
-                    type="text"
-                    className="ed-input is-mono"
-                    list="deepseek-models-list"
-                    value={aiCfg.model}
-                    onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
-                  />
-                  <datalist id="deepseek-models-list">
-                    <option value="deepseek-chat" />
-                    <option value="deepseek-flash" />
-                    <option value="deepseek-reasoner" />
-                  </datalist>
-                </label>
-
-                <label className="ed-field">
-                  <span>Макс. символов вопроса</span>
+                  <span>Макс. символов вопроса (ученик)</span>
                   <input
                     type="number"
                     min={60}
@@ -467,7 +580,7 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                 </label>
 
                 <label className="ed-field">
-                  <span>Дневной лимит токенов/ключ</span>
+                  <span>Дневной лимит токенов/ключ (ученик)</span>
                   <input
                     type="number"
                     min={500}
@@ -492,7 +605,7 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                     setAiCfg({ ...aiCfg, includeLessonContext: e.target.checked })
                   }
                 />
-                <span>Подкладывать ИИ фрагмент текущего урока, откуда пишет ученик</span>
+                <span>Подкладывать ИИ текущий шаг урока / задачу банка</span>
               </label>
 
               <label className="ed-field">
@@ -532,15 +645,6 @@ export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelP
                 >
                   <Save size={14} />
                   <span>{aiSaving ? "Сохранение…" : "Сохранить настройки"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="mini-chip-btn"
-                  disabled={aiTesting}
-                  onClick={() => void handleTestAi()}
-                >
-                  <Sparkles size={14} />
-                  <span>{aiTesting ? "Проверка…" : "Проверить API"}</span>
                 </button>
               </div>
             </div>

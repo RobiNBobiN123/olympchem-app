@@ -426,6 +426,11 @@ export interface AdminAiConfigView {
   apiKeyMasked: string;
   baseUrl: string;
   model: string;
+  primaryEnabled: boolean;
+  hasPrimaryApiKey: boolean;
+  primaryApiKeyMasked: string;
+  primaryBaseUrl: string;
+  primaryModel: string;
   dailyWeightedTokenLimit: number;
   maxMessageChars: number;
   maxOutputTokens: number;
@@ -437,11 +442,18 @@ export interface AdminAiConfigView {
 export interface AdminAiUsageSummary {
   todayDate: string;
   todayRequests: number;
+  todayPrimaryRequests?: number;
+  todayFallbackRequests?: number;
   todayWeightedTokens: number;
   todayCostCny: number;
   totalRequests: number;
+  totalPrimaryRequests?: number;
+  totalFallbackRequests?: number;
   totalWeightedTokens: number;
   totalCostCny: number;
+  primaryStatus?: "off" | "ready" | "cooldown";
+  primaryCooldownSec?: number;
+  primaryLastError?: string;
 }
 
 export interface AdminAiConfigPayload {

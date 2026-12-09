@@ -815,12 +815,29 @@ function getMskDateKey(date = new Date()) {
   return new Date(mskMs).toISOString().slice(0, 10);
 }
 
+let primaryCooldownUntilMs = 0;
+let primaryConsecutive429 = 0;
+let primaryLastError = "";
+
+function isAiConfigured(cfg) {
+  if (!cfg || !cfg.enabled) return false;
+  const hasFallback = Boolean(cfg.apiKey && cfg.apiKey.trim());
+  const hasPrimary = Boolean(cfg.primaryEnabled && cfg.primaryApiKey && cfg.primaryApiKey.trim());
+  return hasFallback || hasPrimary;
+}
+
 function getDefaultAiConfig() {
   return {
     enabled: process.env.DEEPSEEK_CHAT_ENABLED === "1",
     apiKey: (process.env.DEEPSEEK_API_KEY || "").trim(),
     baseUrl: (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").trim(),
     model: (process.env.DEEPSEEK_MODEL || "deepseek-chat").trim(),
+    primaryEnabled: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+    primaryApiKey: (process.env.GEMINI_API_KEY || "").trim(),
+    primaryBaseUrl: (
+      process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai"
+    ).trim(),
+    primaryModel: (process.env.GEMINI_MODEL || "gemini-2.5-flash").trim(),
     dailyWeightedTokenLimit: 10000,
     maxMessageChars: 200,
     maxOutputTokens: 420,
@@ -843,6 +860,25 @@ function sanitizeAiConfigInput(raw, fallback = getDefaultAiConfig()) {
   const baseUrl = baseUrlRaw.replace(/\/+$/, "").slice(0, 300);
   const modelRaw = typeof src.model === "string" && src.model.trim() ? src.model.trim() : fallback.model;
   const model = modelRaw.slice(0, 80);
+
+  const primaryEnabled =
+    typeof src.primaryEnabled === "boolean" ? src.primaryEnabled : Boolean(fallback.primaryEnabled);
+  let primaryApiKey = fallback.primaryApiKey || "";
+  if (src.clearPrimaryApiKey === true) {
+    primaryApiKey = "";
+  } else if (typeof src.primaryApiKey === "string" && src.primaryApiKey.trim()) {
+    primaryApiKey = src.primaryApiKey.trim().slice(0, 300);
+  }
+  const primaryBaseUrlRaw =
+    typeof src.primaryBaseUrl === "string" && src.primaryBaseUrl.trim()
+      ? src.primaryBaseUrl.trim()
+      : fallback.primaryBaseUrl;
+  const primaryBaseUrl = primaryBaseUrlRaw.replace(/\/+$/, "").slice(0, 300);
+  const primaryModelRaw =
+    typeof src.primaryModel === "string" && src.primaryModel.trim()
+      ? src.primaryModel.trim()
+      : fallback.primaryModel;
+  const primaryModel = primaryModelRaw.slice(0, 80);
 
   const clampInt = (val, def, min, max) => {
     const n = Number(val);
@@ -873,6 +909,10 @@ function sanitizeAiConfigInput(raw, fallback = getDefaultAiConfig()) {
     apiKey,
     baseUrl,
     model,
+    primaryEnabled,
+    primaryApiKey,
+    primaryBaseUrl,
+    primaryModel,
     dailyWeightedTokenLimit,
     maxMessageChars,
     maxOutputTokens,
@@ -912,6 +952,11 @@ function sanitizeAiConfigForClient(cfg) {
     apiKeyMasked: maskApiKey(cfg.apiKey),
     baseUrl: cfg.baseUrl,
     model: cfg.model,
+    primaryEnabled: Boolean(cfg.primaryEnabled),
+    hasPrimaryApiKey: Boolean(cfg.primaryApiKey && cfg.primaryApiKey.trim()),
+    primaryApiKeyMasked: maskApiKey(cfg.primaryApiKey),
+    primaryBaseUrl: cfg.primaryBaseUrl,
+    primaryModel: cfg.primaryModel,
     dailyWeightedTokenLimit: cfg.dailyWeightedTokenLimit,
     maxMessageChars: cfg.maxMessageChars,
     maxOutputTokens: cfg.maxOutputTokens,
@@ -924,13 +969,22 @@ function sanitizeAiConfigForClient(cfg) {
 function loadAiUsage() {
   ensureDir(DATA_STORE_DIR);
   if (!fs.existsSync(AI_USAGE_FILE)) {
-    return { totalRequests: 0, totalWeightedTokens: 0, totalCostCny: 0, byDate: {} };
+    return {
+      totalRequests: 0,
+      totalPrimaryRequests: 0,
+      totalFallbackRequests: 0,
+      totalWeightedTokens: 0,
+      totalCostCny: 0,
+      byDate: {},
+    };
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(AI_USAGE_FILE, "utf8"));
     if (parsed && typeof parsed === "object") {
       return {
         totalRequests: Number(parsed.totalRequests || 0),
+        totalPrimaryRequests: Number(parsed.totalPrimaryRequests || 0),
+        totalFallbackRequests: Number(parsed.totalFallbackRequests || 0),
         totalWeightedTokens: Number(parsed.totalWeightedTokens || 0),
         totalCostCny: Number(parsed.totalCostCny || 0),
         byDate: parsed.byDate && typeof parsed.byDate === "object" ? parsed.byDate : {},
@@ -939,7 +993,14 @@ function loadAiUsage() {
   } catch {
     // ignore corrupt usage store
   }
-  return { totalRequests: 0, totalWeightedTokens: 0, totalCostCny: 0, byDate: {} };
+  return {
+    totalRequests: 0,
+    totalPrimaryRequests: 0,
+    totalFallbackRequests: 0,
+    totalWeightedTokens: 0,
+    totalCostCny: 0,
+    byDate: {},
+  };
 }
 
 function saveAiUsage(store) {
@@ -954,7 +1015,7 @@ function saveAiUsage(store) {
   writeFileAtomic(AI_USAGE_FILE, JSON.stringify(store, null, 2));
 }
 
-function computeTokenAccounting(usage) {
+function computeTokenAccounting(usage, provider = "fallback") {
   const totalPrompt = Math.max(0, Number(usage?.prompt_tokens || 0));
   const cacheHit = Math.max(0, Number(usage?.prompt_cache_hit_tokens || 0));
   const cacheMiss =
@@ -963,18 +1024,23 @@ function computeTokenAccounting(usage) {
       : Math.max(0, totalPrompt - cacheHit);
   const completion = Math.max(0, Number(usage?.completion_tokens || 0));
   const weightedTokens = Math.max(1, Math.round(cacheHit * 0.02 + cacheMiss * 1 + completion * 4));
-  const estCostCny = (cacheHit * 0.03 + cacheMiss * 1.2 + completion * 4.8) / 1e6;
+  const estCostCny =
+    provider === "primary"
+      ? 0
+      : (cacheHit * 0.03 + cacheMiss * 1.2 + completion * 4.8) / 1e6;
   return { cacheHit, cacheMiss, completion, weightedTokens, estCostCny };
 }
 
-function recordAiUsage(userCode, usage) {
+function recordAiUsage(userCode, usage, provider = "fallback") {
   const store = loadAiUsage();
   const dateKey = getMskDateKey();
-  const acct = computeTokenAccounting(usage);
+  const acct = computeTokenAccounting(usage, provider);
 
   if (!store.byDate[dateKey]) {
     store.byDate[dateKey] = {
       requests: 0,
+      primaryRequests: 0,
+      fallbackRequests: 0,
       weightedTokens: 0,
       costCny: 0,
       byUser: {},
@@ -982,6 +1048,13 @@ function recordAiUsage(userCode, usage) {
   }
   const day = store.byDate[dateKey];
   day.requests = Number(day.requests || 0) + 1;
+  if (provider === "primary") {
+    day.primaryRequests = Number(day.primaryRequests || 0) + 1;
+    store.totalPrimaryRequests = Number(store.totalPrimaryRequests || 0) + 1;
+  } else {
+    day.fallbackRequests = Number(day.fallbackRequests || 0) + 1;
+    store.totalFallbackRequests = Number(store.totalFallbackRequests || 0) + 1;
+  }
   day.weightedTokens = Number(day.weightedTokens || 0) + acct.weightedTokens;
   day.costCny = Number(day.costCny || 0) + acct.estCostCny;
 
@@ -1002,7 +1075,7 @@ function recordAiUsage(userCode, usage) {
 
 function getUserQuotaSnapshot(userCode, cfg = loadAiConfig()) {
   const limitWeighted = Math.max(1, Number(cfg.dailyWeightedTokenLimit || 10000));
-  const aiEnabled = Boolean(cfg.enabled && cfg.apiKey.trim());
+  const aiEnabled = isAiConfigured(cfg);
   const dateKey = getMskDateKey();
   const store = loadAiUsage();
   const u = store.byDate?.[dateKey]?.byUser?.[userCode];
@@ -1019,23 +1092,33 @@ function getUserQuotaSnapshot(userCode, cfg = loadAiConfig()) {
   };
 }
 
-function getUsageSummary(store = loadAiUsage()) {
+function getUsageSummary(store = loadAiUsage(), cfg = loadAiConfig()) {
   const dateKey = getMskDateKey();
   const day = store.byDate?.[dateKey];
+  const now = Date.now();
+  const hasPrimary = Boolean(cfg.primaryEnabled && cfg.primaryApiKey && cfg.primaryApiKey.trim());
+  const inCooldown = hasPrimary && primaryCooldownUntilMs > now;
+  const primaryCooldownSec = inCooldown ? Math.ceil((primaryCooldownUntilMs - now) / 1000) : 0;
   return {
     todayDate: dateKey,
     todayRequests: Number(day?.requests || 0),
+    todayPrimaryRequests: Number(day?.primaryRequests || 0),
+    todayFallbackRequests: Number(day?.fallbackRequests || 0),
     todayWeightedTokens: Number(day?.weightedTokens || 0),
     todayCostCny: Number(day?.costCny || 0),
     totalRequests: Number(store.totalRequests || 0),
+    totalPrimaryRequests: Number(store.totalPrimaryRequests || 0),
+    totalFallbackRequests: Number(store.totalFallbackRequests || 0),
     totalWeightedTokens: Number(store.totalWeightedTokens || 0),
     totalCostCny: Number(store.totalCostCny || 0),
+    primaryStatus: !hasPrimary ? "off" : inCooldown ? "cooldown" : "ready",
+    primaryCooldownSec,
+    primaryLastError: primaryLastError || undefined,
   };
 }
 
 function getChatAiMode() {
-  const cfg = loadAiConfig();
-  return cfg.enabled && Boolean(cfg.apiKey.trim()) ? "deepseek" : "human";
+  return isAiConfigured(loadAiConfig()) ? "deepseek" : "human";
 }
 
 function serializeBlocksCompact(blocks, maxChars = 750) {
@@ -1293,15 +1376,15 @@ function resolveChatCompletionsUrl(baseUrl) {
   return `${clean}/chat/completions`;
 }
 
-async function callDeepSeekCompletions(cfg, messages, maxTokens) {
-  const apiKey = String(cfg.apiKey || "").trim();
+async function callOpenAiCompatible(endpointBaseUrl, rawApiKey, model, messages, maxTokens, timeoutMs = 25000) {
+  const apiKey = String(rawApiKey || "").trim();
   if (!apiKey) {
     return { ok: false, status: 0, error: "API ключ не задан" };
   }
-  const endpoint = resolveChatCompletionsUrl(cfg.baseUrl);
+  const endpoint = resolveChatCompletionsUrl(endpointBaseUrl);
   const startedAt = Date.now();
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 25000) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const resp = await fetch(endpoint, {
       method: "POST",
@@ -1310,7 +1393,7 @@ async function callDeepSeekCompletions(cfg, messages, maxTokens) {
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: cfg.model || "deepseek-chat",
+        model: model || "deepseek-chat",
         messages,
         temperature: 0.35,
         max_tokens: maxTokens,
@@ -1318,6 +1401,10 @@ async function callDeepSeekCompletions(cfg, messages, maxTokens) {
       signal: controller ? controller.signal : undefined,
     });
     const latencyMs = Date.now() - startedAt;
+    const retryAfterRaw = resp.headers?.get?.("retry-after");
+    const retryAfterSec = retryAfterRaw && Number.isFinite(Number(retryAfterRaw))
+      ? Math.max(0, Math.ceil(Number(retryAfterRaw)))
+      : 0;
     let data = null;
     try {
       data = await resp.json();
@@ -1327,7 +1414,13 @@ async function callDeepSeekCompletions(cfg, messages, maxTokens) {
     if (!resp.ok) {
       const apiErr =
         data?.error?.message || data?.message || `HTTP ${resp.status}`;
-      return { ok: false, status: resp.status, error: String(apiErr).slice(0, 240), latencyMs };
+      return {
+        ok: false,
+        status: resp.status,
+        retryAfterSec,
+        error: String(apiErr).slice(0, 240),
+        latencyMs,
+      };
     }
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content !== "string" || !content.trim()) {
@@ -1338,7 +1431,7 @@ async function callDeepSeekCompletions(cfg, messages, maxTokens) {
       status: resp.status,
       content: content.trim().slice(0, 3000),
       usage: data?.usage || null,
-      model: data?.model || cfg.model,
+      model: data?.model || model,
       latencyMs,
     };
   } catch (err) {
@@ -1390,7 +1483,7 @@ async function maybeReplyWithDeepSeek(
   isAdminUser = false
 ) {
   const cfg = loadAiConfig();
-  if (!cfg.enabled || !cfg.apiKey.trim()) {
+  if (!isAiConfigured(cfg)) {
     return null;
   }
 
@@ -1426,8 +1519,61 @@ async function maybeReplyWithDeepSeek(
     })),
   ];
 
-  const callRes = await callDeepSeekCompletions(cfg, apiMessages, Number(cfg.maxOutputTokens || 420));
-  if (!callRes.ok) {
+  const maxOut = Number(cfg.maxOutputTokens || 420);
+  let callRes = null;
+  let usedProvider = "fallback";
+
+  // 1. Try Primary (free Google AI Studio) if enabled & not cooling down
+  const hasPrimary = Boolean(cfg.primaryEnabled && cfg.primaryApiKey && cfg.primaryApiKey.trim());
+  if (hasPrimary && Date.now() >= primaryCooldownUntilMs) {
+    const pRes = await callOpenAiCompatible(
+      cfg.primaryBaseUrl,
+      cfg.primaryApiKey,
+      cfg.primaryModel,
+      apiMessages,
+      maxOut,
+      18000
+    );
+    if (pRes.ok) {
+      primaryConsecutive429 = 0;
+      primaryCooldownUntilMs = 0;
+      primaryLastError = "";
+      callRes = pRes;
+      usedProvider = "primary";
+    } else {
+      primaryLastError = `${pRes.status ? `HTTP ${pRes.status}: ` : ""}${pRes.error || "error"}`;
+      if (pRes.status === 429) {
+        primaryConsecutive429 += 1;
+        const coolSec = Math.max(
+          pRes.retryAfterSec || 0,
+          primaryConsecutive429 >= 3 ? 600 : 60
+        );
+        primaryCooldownUntilMs = Date.now() + coolSec * 1000;
+      } else if (pRes.status === 400 || pRes.status === 401 || pRes.status === 403) {
+        primaryCooldownUntilMs = Date.now() + 300 * 1000;
+      } else {
+        primaryCooldownUntilMs = Date.now() + 30 * 1000;
+      }
+    }
+  }
+
+  // 2. Fallback to DeepSeek if Primary is off, cooling down, or failed
+  if (!callRes && cfg.apiKey && cfg.apiKey.trim()) {
+    const dRes = await callOpenAiCompatible(
+      cfg.baseUrl,
+      cfg.apiKey,
+      cfg.model,
+      apiMessages,
+      maxOut,
+      25000
+    );
+    if (dRes.ok) {
+      callRes = dRes;
+      usedProvider = "fallback";
+    }
+  }
+
+  if (!callRes || !callRes.ok) {
     return null;
   }
 
@@ -1438,13 +1584,14 @@ async function maybeReplyWithDeepSeek(
     ),
     completion_tokens: Math.round(callRes.content.length * 0.6),
   };
-  recordAiUsage(userCode, fallbackUsage);
+  recordAiUsage(userCode, fallbackUsage, usedProvider);
 
   const hasCallAdmin = callRes.content.includes("[CALL_ADMIN]");
   const cleaned = callRes.content.replace(/\[CALL_ADMIN\]/g, "").trim();
   return {
     text: cleaned || "Передал вопрос первоадмину — он скоро ответит здесь.",
     escalateAdmin: hasCallAdmin,
+    provider: usedProvider,
   };
 }
 
@@ -2039,7 +2186,7 @@ export function createApiMiddleware() {
           auth.record.role === "root_admin" || auth.record.role === "admin";
         const quota = isAdminUser
           ? {
-              enabled: Boolean(cfg.enabled && cfg.apiKey.trim()),
+              enabled: isAiConfigured(cfg),
               usedWeighted: 0,
               limitWeighted: Number(cfg.dailyWeightedTokenLimit || 10000),
               remainingPct: 100,
@@ -2064,7 +2211,7 @@ export function createApiMiddleware() {
         const cfg = loadAiConfig();
         const isAdminUser =
           auth.record.role === "root_admin" || auth.record.role === "admin";
-        const aiMode = cfg.enabled && Boolean(cfg.apiKey.trim()) ? "deepseek" : "human";
+        const aiMode = isAiConfigured(cfg) ? "deepseek" : "human";
         const maxLen = isAdminUser
           ? 2000
           : aiMode === "deepseek"
@@ -2192,7 +2339,7 @@ export function createApiMiddleware() {
         sendJson(req, res, 200, {
           ok: true,
           config: sanitizeAiConfigForClient(cfg),
-          usage: getUsageSummary(),
+          usage: getUsageSummary(loadAiUsage(), cfg),
           defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
         });
         return;
@@ -2206,11 +2353,14 @@ export function createApiMiddleware() {
         const current = loadAiConfig();
         const nextCfg = sanitizeAiConfigInput(body, current);
         saveAiConfig(nextCfg);
+        primaryCooldownUntilMs = 0;
+        primaryConsecutive429 = 0;
+        primaryLastError = "";
 
         sendJson(req, res, 200, {
           ok: true,
           config: sanitizeAiConfigForClient(nextCfg),
-          usage: getUsageSummary(),
+          usage: getUsageSummary(loadAiUsage(), nextCfg),
           defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
         });
         return;
@@ -2223,9 +2373,19 @@ export function createApiMiddleware() {
         const body = await readJsonBody(req);
         const current = loadAiConfig();
         const probeCfg = sanitizeAiConfigInput(body, current);
+        const target = body.target === "primary" ? "primary" : "fallback";
 
-        const resCall = await callDeepSeekCompletions(
-          probeCfg,
+        const endpointUrl =
+          target === "primary" ? probeCfg.primaryBaseUrl : probeCfg.baseUrl;
+        const probeKey =
+          target === "primary" ? probeCfg.primaryApiKey : probeCfg.apiKey;
+        const probeModel =
+          target === "primary" ? probeCfg.primaryModel : probeCfg.model;
+
+        const resCall = await callOpenAiCompatible(
+          endpointUrl,
+          probeKey,
+          probeModel,
           [
             {
               role: "system",
@@ -2233,18 +2393,26 @@ export function createApiMiddleware() {
             },
             { role: "user", content: "Почему Cu(OH)2 растворяется в избытке NH3·H2O?" },
           ],
-          120
+          120,
+          20000
         );
         if (!resCall.ok) {
           sendJson(req, res, 200, {
             ok: false,
+            target,
             latencyMs: resCall.latencyMs,
-            error: resCall.error || "Ошибка запроса к DeepSeek API",
+            error: resCall.error || "Ошибка запроса к API",
           });
           return;
         }
+        if (target === "primary") {
+          primaryCooldownUntilMs = 0;
+          primaryConsecutive429 = 0;
+          primaryLastError = "";
+        }
         sendJson(req, res, 200, {
           ok: true,
+          target,
           latencyMs: resCall.latencyMs,
           model: resCall.model,
           reply: resCall.content,
@@ -2382,7 +2550,7 @@ export function createApiMiddleware() {
         sendJson(req, res, 200, {
           ok: true,
           config: sanitizeAiConfigForClient(cfg),
-          usage: getUsageSummary(),
+          usage: getUsageSummary(loadAiUsage(), cfg),
           defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
         });
         return;
@@ -2396,11 +2564,14 @@ export function createApiMiddleware() {
         const current = loadAiConfig();
         const nextCfg = sanitizeAiConfigInput(body, current);
         saveAiConfig(nextCfg);
+        primaryCooldownUntilMs = 0;
+        primaryConsecutive429 = 0;
+        primaryLastError = "";
 
         sendJson(req, res, 200, {
           ok: true,
           config: sanitizeAiConfigForClient(nextCfg),
-          usage: getUsageSummary(),
+          usage: getUsageSummary(loadAiUsage(), nextCfg),
           defaultPrompt: DEFAULT_MENTOR_SYSTEM_PROMPT,
         });
         return;
@@ -2413,9 +2584,19 @@ export function createApiMiddleware() {
         const body = await readJsonBody(req);
         const current = loadAiConfig();
         const probeCfg = sanitizeAiConfigInput(body, current);
+        const target = body.target === "primary" ? "primary" : "fallback";
 
-        const resCall = await callDeepSeekCompletions(
-          probeCfg,
+        const endpointUrl =
+          target === "primary" ? probeCfg.primaryBaseUrl : probeCfg.baseUrl;
+        const probeKey =
+          target === "primary" ? probeCfg.primaryApiKey : probeCfg.apiKey;
+        const probeModel =
+          target === "primary" ? probeCfg.primaryModel : probeCfg.model;
+
+        const resCall = await callOpenAiCompatible(
+          endpointUrl,
+          probeKey,
+          probeModel,
           [
             {
               role: "system",
@@ -2423,18 +2604,26 @@ export function createApiMiddleware() {
             },
             { role: "user", content: "Почему Cu(OH)2 растворяется в избытке NH3·H2O?" },
           ],
-          120
+          120,
+          20000
         );
         if (!resCall.ok) {
           sendJson(req, res, 200, {
             ok: false,
+            target,
             latencyMs: resCall.latencyMs,
-            error: resCall.error || "Ошибка запроса к DeepSeek API",
+            error: resCall.error || "Ошибка запроса к API",
           });
           return;
         }
+        if (target === "primary") {
+          primaryCooldownUntilMs = 0;
+          primaryConsecutive429 = 0;
+          primaryLastError = "";
+        }
         sendJson(req, res, 200, {
           ok: true,
+          target,
           latencyMs: resCall.latencyMs,
           model: resCall.model,
           reply: resCall.content,

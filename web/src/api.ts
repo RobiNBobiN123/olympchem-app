@@ -985,7 +985,12 @@ export async function fetchAdminAiConfig(code: string): Promise<AdminAiConfigPay
 
 export async function saveAdminAiConfig(
   code: string,
-  patch: Partial<AdminAiConfigView> & { apiKey?: string; clearApiKey?: boolean }
+  patch: Partial<AdminAiConfigView> & {
+    apiKey?: string;
+    clearApiKey?: boolean;
+    primaryApiKey?: string;
+    clearPrimaryApiKey?: boolean;
+  }
 ): Promise<AdminAiConfigPayload> {
   const res = await tryApiFetch("/api/admin/ai-config", {
     method: "PUT",
@@ -1000,9 +1005,18 @@ export async function saveAdminAiConfig(
 
 export async function testAdminAiConfig(
   code: string,
-  draft?: { apiKey?: string; baseUrl?: string; model?: string }
+  draft?: {
+    target?: "primary" | "fallback";
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+    primaryApiKey?: string;
+    primaryBaseUrl?: string;
+    primaryModel?: string;
+  }
 ): Promise<{
   ok: boolean;
+  target?: "primary" | "fallback";
   latencyMs?: number;
   model?: string;
   reply?: string;
