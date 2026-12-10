@@ -4866,7 +4866,8 @@ html.is-tg-mini-app .phone-shell {
   flex-shrink: 0;
 }
 
-.chat-context-pill {
+.chat-context-pill,
+.chat-context-bar {
   flex-shrink: 0;
   padding: 6px 14px;
   background: #EFF6FF;
@@ -4874,9 +4875,45 @@ html.is-tg-mini-app .phone-shell {
   color: #1D4ED8;
   font-size: 12px;
   font-weight: 700;
+}
+
+.chat-context-pill {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.chat-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chat-context-label {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-scope-toggle {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #93C5FD;
+  background: #FFFFFF;
+  color: #1D4ED8;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.chat-scope-toggle.is-active {
+  background: #1D4ED8;
+  border-color: #1D4ED8;
+  color: #FFFFFF;
 }
 
 .chat-messages {

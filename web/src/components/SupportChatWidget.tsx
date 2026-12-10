@@ -1,6 +1,6 @@
-import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Send, UserCheck, X, Zap } from "lucide-react";
-import { fetchMyChat, markMyChatRead, sendMyChatMessage } from "../api";
+import { buildChatScopeKey, fetchMyChat, markMyChatRead, sendMyChatMessage } from "../api";
 import { AuthSession, ChatContextMeta, ChatMessage, ChatQuotaInfo } from "../types";
 import { ChatRichText } from "./ChatRichText";
 
@@ -62,6 +62,8 @@ export function SupportChatWidget({
   const [escalateNext, setEscalateNext] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [viewAll, setViewAll] = useState(false);
+  const [allMessagesCount, setAllMessagesCount] = useState(0);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -69,12 +71,28 @@ export function SupportChatWidget({
   onUnreadChangeRef.current = onUnreadChange;
 
   const trimmedContext = contextLabel.trim();
+  const scopeKey = useMemo(
+    () => buildChatScopeKey(contextMeta, trimmedContext),
+    [contextMeta, trimmedContext]
+  );
+  const activeQueryScope = viewAll ? "all" : scopeKey;
+  const activeScopeRef = useRef(activeQueryScope);
+  activeScopeRef.current = activeQueryScope;
+
+  useEffect(() => {
+    setViewAll(false);
+    setMessages([]);
+    setError(null);
+    setEscalateNext(false);
+  }, [scopeKey]);
 
   const loadChat = useCallback(
     async (silent = false) => {
+      const reqScope = activeQueryScope;
       if (!silent) setLoading(true);
       try {
-        const res = await fetchMyChat(session.code);
+        const res = await fetchMyChat(session.code, reqScope);
+        if (activeScopeRef.current !== reqScope) return;
         if (!res.ok) {
           if (!silent) {
             setError(res.error || "Не удалось загрузить чат");
@@ -83,6 +101,9 @@ export function SupportChatWidget({
         }
         setMode(res.mode);
         if (res.quota) setQuota(res.quota);
+        if (typeof res.allMessagesCount === "number") {
+          setAllMessagesCount(res.allMessagesCount);
+        }
         setMessages((prev) => {
           const serverMsgs = Array.isArray(res.thread?.messages) ? res.thread.messages : [];
           // Keep pending optimistic bubble while a request is in flight
@@ -99,14 +120,15 @@ export function SupportChatWidget({
           });
         }
       } catch (err) {
+        if (activeScopeRef.current !== reqScope) return;
         if (!silent) {
           setError(err instanceof Error ? err.message : "Не удалось загрузить чат");
         }
       } finally {
-        if (!silent) setLoading(false);
+        if (!silent && activeScopeRef.current === reqScope) setLoading(false);
       }
     },
-    [session.code]
+    [session.code, activeQueryScope]
   );
 
   // Load, mark read, and poll every 3500ms while open
@@ -176,6 +198,7 @@ export function SupportChatWidget({
 
     const prevDraft = draft;
     const useEscalate = escalateNext;
+    const sentScope = activeQueryScope;
 
     // Optimistic 0ms update
     setMessages((prev) => [...prev, optMsg]);
@@ -191,8 +214,10 @@ export function SupportChatWidget({
         text,
         trimmedContext || undefined,
         useEscalate,
-        contextMeta
+        contextMeta,
+        viewAll ? "all" : "current"
       );
+      if (activeScopeRef.current !== sentScope) return;
       if (!res.ok) {
         setMessages((prev) => prev.filter((m) => m.id !== optId));
         setDraft(prevDraft);
@@ -202,6 +227,9 @@ export function SupportChatWidget({
       }
       setMode(res.mode);
       if (res.quota) setQuota(res.quota);
+      if (typeof res.allMessagesCount === "number") {
+        setAllMessagesCount(res.allMessagesCount);
+      }
       if (res.thread && Array.isArray(res.thread.messages)) {
         setMessages(res.thread.messages);
       } else {
@@ -209,6 +237,7 @@ export function SupportChatWidget({
         await loadChat(true);
       }
     } catch (err) {
+      if (activeScopeRef.current !== sentScope) return;
       setMessages((prev) => prev.filter((m) => m.id !== optId));
       setDraft(prevDraft);
       setEscalateNext(useEscalate);
@@ -224,6 +253,8 @@ export function SupportChatWidget({
     session.displayName,
     trimmedContext,
     contextMeta,
+    activeQueryScope,
+    viewAll,
     escalateNext,
     loadChat,
   ]);
@@ -290,9 +321,20 @@ export function SupportChatWidget({
               </button>
             </div>
 
-            {trimmedContext && (
-              <div className="chat-context-pill" title={trimmedContext}>
-                📍 {trimmedContext}
+            {(trimmedContext || allMessagesCount > messages.length || viewAll) && (
+              <div className="chat-context-bar">
+                <span className="chat-context-label" title={trimmedContext || "Общий чат"}>
+                  📍 {trimmedContext || "Общий чат"}
+                </span>
+                {(allMessagesCount > messages.length || viewAll) && (
+                  <button
+                    type="button"
+                    className={`chat-scope-toggle ${viewAll ? "is-active" : ""}`}
+                    onClick={() => setViewAll((v) => !v)}
+                  >
+                    {viewAll ? "Только эта" : `Все (${allMessagesCount})`}
+                  </button>
+                )}
               </div>
             )}
 
@@ -326,10 +368,14 @@ export function SupportChatWidget({
                 <div className="chat-empty">Загрузка сообщений…</div>
               ) : messages.length === 0 ? (
                 <div className="chat-empty">
-                  {isAdminSession
+                  {scopeKey !== "general" && !viewAll
+                    ? mode === "deepseek"
+                      ? "Отдельный чат для этой задачи — ИИ видит только текущее условие и не смешивает его с другими заданиями."
+                      : "Отдельный чат для этой задачи — первоадмин увидит, какое именно задание открыто."
+                    : isAdminSession
                     ? mode === "deepseek"
                       ? "Спросите ИИ-наставника по любому шагу курса, задаче или реакции — без лимитов и с 2D-структурами."
-                      : "ИИ сейчас выключен. Включите DeepSeek во вкладке «Админ → Чат», чтобы общаться с нейросетью по задачам."
+                      : "ИИ сейчас выключен. Включите AI Studio / DeepSeek во вкладке «Админ → Чат»."
                     : mode === "deepseek"
                     ? "Задайте вопрос по реакции, задаче или теме — ИИ-наставник видит текущий урок и поможет разобраться по шагам."
                     : "Задайте любой вопрос по теории, реакции или задаче — первоадмин увидит контекст и ответит прямо здесь."}
@@ -366,7 +412,7 @@ export function SupportChatWidget({
                         )}
                         {timeStr && <span className="chat-msg-time">{timeStr}</span>}
                       </div>
-                      {isUser && m.context && (
+                      {(viewAll || isUser) && m.context && (
                         <div className="chat-msg-context">📍 {m.context}</div>
                       )}
                       <div className="chat-msg-text">

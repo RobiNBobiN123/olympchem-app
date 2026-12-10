@@ -1275,6 +1275,36 @@ function sanitizeContextMeta(raw) {
   };
 }
 
+function sanitizeScopeQuery(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 180) return "";
+  if (trimmed === "all" || trimmed === "general") return trimmed;
+  if (/^[a-zA-Z0-9:_-]+$/.test(trimmed)) return trimmed;
+  return "";
+}
+
+function computeChatScopeKey(contextMeta, contextLabel) {
+  if (contextMeta?.kind === "lesson" && contextMeta.lessonId) {
+    const cleanId = String(contextMeta.lessonId).trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
+    const sIdx = Number.isFinite(Number(contextMeta.stepIndex))
+      ? Math.max(0, Math.floor(Number(contextMeta.stepIndex)))
+      : 0;
+    if (cleanId) return `lesson:${cleanId}:s${sIdx}`;
+  }
+  if (contextMeta?.kind === "quick_problem" && contextMeta.problemId) {
+    const cleanPid = String(contextMeta.problemId).trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
+    if (cleanPid) return `quick:${cleanPid}`;
+  }
+  if (contextMeta?.kind === "real_problem" && Number.isFinite(Number(contextMeta.realProblemId))) {
+    return `real:${Math.floor(Number(contextMeta.realProblemId))}`;
+  }
+  const label = typeof contextLabel === "string" ? contextLabel.trim() : "";
+  const realMatch = label.match(/^Реальная #(\d+):/);
+  if (realMatch) return `real:${realMatch[1]}`;
+  return "general";
+}
+
 function extractDetailedContextForAi(contextLabel, contextMeta) {
   ensureFreshContent();
   const label = typeof contextLabel === "string" ? contextLabel.trim() : "";
@@ -1480,7 +1510,8 @@ async function maybeReplyWithDeepSeek(
   latestContext,
   userCode,
   contextMeta = null,
-  isAdminUser = false
+  isAdminUser = false,
+  scopeKey = "general"
 ) {
   const cfg = loadAiConfig();
   if (!isAiConfigured(cfg)) {
@@ -1510,7 +1541,11 @@ async function maybeReplyWithDeepSeek(
     : basePrompt;
 
   const limitMsgs = Math.max(1, Number(cfg.historyMessages || 6));
-  const recent = (Array.isArray(thread.messages) ? thread.messages : []).slice(-limitMsgs);
+  const activeScope = typeof scopeKey === "string" && scopeKey ? scopeKey : "general";
+  const scopedMessages = (Array.isArray(thread.messages) ? thread.messages : []).filter(
+    (m) => (m.scopeKey || "general") === activeScope
+  );
+  const recent = scopedMessages.slice(-limitMsgs);
   const apiMessages = [
     { role: "system", content: systemContent },
     ...recent.map((m) => ({
@@ -2168,8 +2203,15 @@ export function createApiMiddleware() {
         const auth = requireValidUser(req, res, keys);
         if (!auth) return;
 
+        const scopeParam = sanitizeScopeQuery(url.searchParams.get("scope") || "");
         const chats = loadSupportChats();
         const existing = chats[auth.record.code];
+        const allMsgs = Array.isArray(existing?.messages) ? existing.messages : [];
+        const visibleMsgs =
+          scopeParam && scopeParam !== "all"
+            ? allMsgs.filter((m) => (m.scopeKey || "general") === scopeParam)
+            : allMsgs;
+
         const thread = existing
           ? {
               code: auth.record.code,
@@ -2178,7 +2220,7 @@ export function createApiMiddleware() {
               updatedAt: existing.updatedAt || "",
               unreadByAdmin: Number(existing.unreadByAdmin || 0),
               unreadByUser: Number(existing.unreadByUser || 0),
-              messages: Array.isArray(existing.messages) ? existing.messages : [],
+              messages: visibleMsgs,
             }
           : buildEmptyChatThread(auth.record, auth.deviceId);
 
@@ -2199,6 +2241,8 @@ export function createApiMiddleware() {
           ok: true,
           mode: getChatAiMode(),
           quota,
+          scopeKey: scopeParam || "all",
+          allMessagesCount: allMsgs.length,
           thread,
         });
         return;
@@ -2231,6 +2275,8 @@ export function createApiMiddleware() {
         const rawContext = typeof body.context === "string" ? body.context.trim() : "";
         const context = rawContext ? rawContext.slice(0, 240) : undefined;
         const contextMeta = sanitizeContextMeta(body.contextMeta);
+        const scopeKey = computeChatScopeKey(contextMeta, context);
+        const returnCurrentOnly = body.returnScope === "current";
         const directToAdmin = !isAdminUser && body.escalate === true;
 
         const chats = loadSupportChats();
@@ -2244,6 +2290,7 @@ export function createApiMiddleware() {
           sender: "user",
           senderName,
           text,
+          scopeKey,
           ...(context ? { context } : {}),
           at: nowIso,
         };
@@ -2269,7 +2316,8 @@ export function createApiMiddleware() {
             context,
             auth.record.code,
             contextMeta,
-            isAdminUser
+            isAdminUser,
+            scopeKey
           );
           if (aiRes?.text) {
             const aiNow = new Date().toISOString();
@@ -2278,6 +2326,7 @@ export function createApiMiddleware() {
               sender: "ai",
               senderName: "ИИ-наставник",
               text: aiRes.text,
+              scopeKey,
               ...(aiRes.provider ? { aiProvider: aiRes.provider } : {}),
               ...(aiRes.model ? { aiModel: String(aiRes.model).slice(0, 80) } : {}),
               at: aiNow,
@@ -2291,8 +2340,8 @@ export function createApiMiddleware() {
           }
         }
 
-        if (thread.messages.length > 200) {
-          thread.messages = thread.messages.slice(-200);
+        if (thread.messages.length > 600) {
+          thread.messages = thread.messages.slice(-600);
         }
 
         chats[auth.record.code] = thread;
@@ -2309,11 +2358,20 @@ export function createApiMiddleware() {
             }
           : getUserQuotaSnapshot(auth.record.code, cfg);
 
+        const responseThread = returnCurrentOnly
+          ? {
+              ...thread,
+              messages: thread.messages.filter((m) => (m.scopeKey || "general") === scopeKey),
+            }
+          : thread;
+
         sendJson(req, res, 200, {
           ok: true,
           mode: aiMode,
           quota: nextQuota,
-          thread,
+          scopeKey,
+          allMessagesCount: thread.messages.length,
+          thread: responseThread,
         });
         return;
       }
@@ -2495,11 +2553,16 @@ export function createApiMiddleware() {
 
         const nowIso = new Date().toISOString();
         const messages = Array.isArray(thread.messages) ? [...thread.messages] : [];
+        const latestUserMsg = [...messages].reverse().find((m) => m.sender === "user");
+        const explicitScope = sanitizeScopeQuery(body.scopeKey || "");
+        const replyScopeKey = explicitScope || latestUserMsg?.scopeKey || "general";
         messages.push({
           id: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
           sender: "admin",
           senderName: "Первоадмин",
           text,
+          scopeKey: replyScopeKey,
+          ...(latestUserMsg?.context ? { context: latestUserMsg.context } : {}),
           at: nowIso,
         });
 
@@ -2510,7 +2573,7 @@ export function createApiMiddleware() {
           updatedAt: nowIso,
           unreadByAdmin: 0,
           unreadByUser: Number(thread.unreadByUser || 0) + 1,
-          messages: messages.length > 200 ? messages.slice(-200) : messages,
+          messages: messages.length > 600 ? messages.slice(-600) : messages,
         };
 
         chats[targetCode] = updatedThread;

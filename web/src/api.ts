@@ -830,12 +830,41 @@ export async function deleteAccessKey(accessKey: string, code: string): Promise<
 
 // ==================== SUPPORT CHAT ====================
 
+export function buildChatScopeKey(contextMeta?: ChatContextMeta, contextLabel?: string): string {
+  if (contextMeta?.kind === "lesson" && contextMeta.lessonId) {
+    const cleanId = contextMeta.lessonId.trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
+    const sIdx =
+      typeof contextMeta.stepIndex === "number" && Number.isFinite(contextMeta.stepIndex)
+        ? Math.max(0, Math.floor(contextMeta.stepIndex))
+        : 0;
+    if (cleanId) return `lesson:${cleanId}:s${sIdx}`;
+  }
+  if (contextMeta?.kind === "quick_problem" && contextMeta.problemId) {
+    const cleanPid = contextMeta.problemId.trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
+    if (cleanPid) return `quick:${cleanPid}`;
+  }
+  if (
+    contextMeta?.kind === "real_problem" &&
+    typeof contextMeta.realProblemId === "number" &&
+    Number.isFinite(contextMeta.realProblemId)
+  ) {
+    return `real:${Math.floor(contextMeta.realProblemId)}`;
+  }
+  const label = (contextLabel || "").trim();
+  const realMatch = label.match(/^Реальная #(\d+):/);
+  if (realMatch) return `real:${realMatch[1]}`;
+  return "general";
+}
+
 export async function fetchMyChat(
-  code: string
+  code: string,
+  scope?: string
 ): Promise<{
   ok: boolean;
   mode: "human" | "deepseek";
   quota?: ChatQuotaInfo;
+  scopeKey?: string;
+  allMessagesCount?: number;
   thread: SupportChatThread;
   error?: string;
 }> {
@@ -848,7 +877,10 @@ export async function fetchMyChat(
     unreadByUser: 0,
     messages: [],
   };
-  const res = await tryApiFetch("/api/chat/messages", {
+  const pathUrl = scope
+    ? `/api/chat/messages?scope=${encodeURIComponent(scope)}`
+    : "/api/chat/messages";
+  const res = await tryApiFetch(pathUrl, {
     headers: { "x-access-key": code },
     cache: "no-store",
   });
@@ -867,6 +899,9 @@ export async function fetchMyChat(
     ok: true,
     mode: res.json.mode === "deepseek" ? "deepseek" : "human",
     quota: res.json.quota as ChatQuotaInfo | undefined,
+    scopeKey: typeof res.json.scopeKey === "string" ? res.json.scopeKey : undefined,
+    allMessagesCount:
+      typeof res.json.allMessagesCount === "number" ? res.json.allMessagesCount : undefined,
     thread: (res.json.thread as SupportChatThread) || emptyThread,
   };
 }
@@ -876,11 +911,14 @@ export async function sendMyChatMessage(
   text: string,
   context?: string,
   escalate?: boolean,
-  contextMeta?: ChatContextMeta
+  contextMeta?: ChatContextMeta,
+  returnScope?: "current" | "all"
 ): Promise<{
   ok: boolean;
   mode: "human" | "deepseek";
   quota?: ChatQuotaInfo;
+  scopeKey?: string;
+  allMessagesCount?: number;
   thread?: SupportChatThread;
   error?: string;
 }> {
@@ -894,6 +932,7 @@ export async function sendMyChatMessage(
       text,
       context,
       ...(contextMeta ? { contextMeta } : {}),
+      ...(returnScope ? { returnScope } : {}),
       ...(escalate ? { escalate: true } : {}),
     }),
   });
@@ -911,6 +950,9 @@ export async function sendMyChatMessage(
     ok: true,
     mode: res.json.mode === "deepseek" ? "deepseek" : "human",
     quota: res.json.quota as ChatQuotaInfo | undefined,
+    scopeKey: typeof res.json.scopeKey === "string" ? res.json.scopeKey : undefined,
+    allMessagesCount:
+      typeof res.json.allMessagesCount === "number" ? res.json.allMessagesCount : undefined,
     thread: res.json.thread as SupportChatThread | undefined,
   };
 }

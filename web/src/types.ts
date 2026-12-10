@@ -379,6 +379,7 @@ export interface ChatMessage {
   sender: "user" | "admin" | "ai";
   senderName: string;
   text: string;
+  scopeKey?: string;
   aiProvider?: "primary" | "fallback";
   aiModel?: string;
   context?: string;
