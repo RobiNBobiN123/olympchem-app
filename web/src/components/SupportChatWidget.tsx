@@ -40,8 +40,8 @@ export function AiChatFooterButton({
       type="button"
       className="btn-3d is-ai-soft btn-ai-square"
       data-testid={testId}
-      aria-label="Чат с ИИ-наставником"
-      title="Чат с ИИ-наставником"
+      aria-label="Чат с ИИ-помощником"
+      title="Чат с ИИ-помощником"
       onClick={onClick}
     >
       <svg
@@ -122,8 +122,6 @@ export function SupportChatWidget({
   const [escalateNext, setEscalateNext] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [viewAll, setViewAll] = useState(false);
-  const [allMessagesCount, setAllMessagesCount] = useState(0);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -135,12 +133,10 @@ export function SupportChatWidget({
     () => buildChatScopeKey(contextMeta, trimmedContext),
     [contextMeta, trimmedContext]
   );
-  const activeQueryScope = viewAll ? "all" : scopeKey;
-  const activeScopeRef = useRef(activeQueryScope);
-  activeScopeRef.current = activeQueryScope;
+  const activeScopeRef = useRef(scopeKey);
+  activeScopeRef.current = scopeKey;
 
   useEffect(() => {
-    setViewAll(false);
     setMessages([]);
     setError(null);
     setEscalateNext(false);
@@ -148,7 +144,7 @@ export function SupportChatWidget({
 
   const loadChat = useCallback(
     async (silent = false) => {
-      const reqScope = activeQueryScope;
+      const reqScope = scopeKey;
       if (!silent) setLoading(true);
       try {
         const res = await fetchMyChat(session.code, reqScope);
@@ -161,9 +157,6 @@ export function SupportChatWidget({
         }
         setMode(res.mode);
         if (res.quota) setQuota(res.quota);
-        if (typeof res.allMessagesCount === "number") {
-          setAllMessagesCount(res.allMessagesCount);
-        }
         setMessages((prev) => {
           const serverMsgs = Array.isArray(res.thread?.messages) ? res.thread.messages : [];
           // Keep pending optimistic bubble while a request is in flight
@@ -188,7 +181,7 @@ export function SupportChatWidget({
         if (!silent && activeScopeRef.current === reqScope) setLoading(false);
       }
     },
-    [session.code, activeQueryScope]
+    [session.code, scopeKey]
   );
 
   // Load, mark read, and poll every 3500ms while open
@@ -258,7 +251,7 @@ export function SupportChatWidget({
 
     const prevDraft = draft;
     const useEscalate = escalateNext;
-    const sentScope = activeQueryScope;
+    const sentScope = scopeKey;
 
     // Optimistic 0ms update
     setMessages((prev) => [...prev, optMsg]);
@@ -275,7 +268,7 @@ export function SupportChatWidget({
         trimmedContext || undefined,
         useEscalate,
         contextMeta,
-        viewAll ? "all" : "current"
+        "current"
       );
       if (activeScopeRef.current !== sentScope) return;
       if (!res.ok) {
@@ -287,9 +280,6 @@ export function SupportChatWidget({
       }
       setMode(res.mode);
       if (res.quota) setQuota(res.quota);
-      if (typeof res.allMessagesCount === "number") {
-        setAllMessagesCount(res.allMessagesCount);
-      }
       if (res.thread && Array.isArray(res.thread.messages)) {
         setMessages(res.thread.messages);
       } else {
@@ -313,8 +303,7 @@ export function SupportChatWidget({
     session.displayName,
     trimmedContext,
     contextMeta,
-    activeQueryScope,
-    viewAll,
+    scopeKey,
     escalateNext,
     loadChat,
   ]);
@@ -330,7 +319,7 @@ export function SupportChatWidget({
     mode === "deepseek"
       ? isAdminSession
         ? "Личный чат админа с ИИ · видит задачу и шаг"
-        : "ИИ-наставник ОлимпХим · отвечает сразу"
+        : "ИИ-помощник ОлимпХим · отвечает сразу"
       : isAdminSession
       ? "Включите ИИ в «Админ → Чат» для ответов нейросети"
       : "Первоадмин отвечает лично";
@@ -342,7 +331,7 @@ export function SupportChatWidget({
           type="button"
           className={`chat-fab ${insideModal ? "is-in-modal" : ""}`}
           data-testid="support-chat-fab"
-          aria-label="Чат с наставником"
+          aria-label="Чат с помощником"
           onClick={() => setOpen(true)}
         >
           <MessengerBubbleIcon size={48} />
@@ -362,14 +351,14 @@ export function SupportChatWidget({
             className="chat-modal-panel"
             role="dialog"
             aria-modal="true"
-            aria-label="Чат с наставником"
+            aria-label="Чат с помощником"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="chat-modal-head">
               <div className="chat-modal-head-left">
                 <MessengerBubbleIcon size={34} />
                 <div className="chat-modal-titles">
-                  <div className="chat-modal-title">Чат с наставником</div>
+                  <div className="chat-modal-title">Чат с помощником</div>
                   <div className="chat-modal-sub">{subtitle}</div>
                 </div>
               </div>
@@ -382,23 +371,6 @@ export function SupportChatWidget({
                 <X size={20} strokeWidth={2.5} />
               </button>
             </div>
-
-            {(trimmedContext || allMessagesCount > messages.length || viewAll) && (
-              <div className="chat-context-bar">
-                <span className="chat-context-label" title={trimmedContext || "Общий чат"}>
-                  📍 {trimmedContext || "Общий чат"}
-                </span>
-                {(allMessagesCount > messages.length || viewAll) && (
-                  <button
-                    type="button"
-                    className={`chat-scope-toggle ${viewAll ? "is-active" : ""}`}
-                    onClick={() => setViewAll((v) => !v)}
-                  >
-                    {viewAll ? "Только эта" : `Все (${allMessagesCount})`}
-                  </button>
-                )}
-              </div>
-            )}
 
             {mode === "deepseek" && (quota || isAdminSession) && (
               <div className="chat-quota-bar">
@@ -430,16 +402,16 @@ export function SupportChatWidget({
                 <div className="chat-empty">Загрузка сообщений…</div>
               ) : messages.length === 0 ? (
                 <div className="chat-empty">
-                  {scopeKey !== "general" && !viewAll
+                  {scopeKey !== "general"
                     ? mode === "deepseek"
                       ? "Отдельный чат для этой задачи — ИИ видит только текущее условие и не смешивает его с другими заданиями."
                       : "Отдельный чат для этой задачи — первоадмин увидит, какое именно задание открыто."
                     : isAdminSession
                     ? mode === "deepseek"
-                      ? "Спросите ИИ-наставника по любому шагу курса, задаче или реакции — без лимитов и с 2D-структурами."
+                      ? "Спросите ИИ-помощника по любому шагу курса, задаче или реакции — без лимитов и с 2D-структурами."
                       : "ИИ сейчас выключен. Включите AI Studio / DeepSeek во вкладке «Админ → Чат»."
                     : mode === "deepseek"
-                    ? "Задайте вопрос по реакции, задаче или теме — ИИ-наставник видит текущий урок и поможет разобраться по шагам."
+                    ? "Задайте вопрос по реакции, задаче или теме — ИИ-помощник видит текущий урок и поможет разобраться по шагам."
                     : "Задайте любой вопрос по теории, реакции или задаче — первоадмин увидит контекст и ответит прямо здесь."}
                 </div>
               ) : (
@@ -461,22 +433,8 @@ export function SupportChatWidget({
                     >
                       <div className="chat-msg-meta">
                         <span className="chat-msg-sender">{senderLabel}</span>
-                        {isAdminSession && m.sender === "ai" && m.aiProvider && (
-                          <span
-                            className={`chat-ai-provider-pill ${
-                              m.aiProvider === "primary" ? "is-primary" : "is-fallback"
-                            }`}
-                            title={m.aiModel || (m.aiProvider === "primary" ? "Google AI Studio" : "DeepSeek")}
-                          >
-                            {m.aiProvider === "primary" ? "Gemini" : "DeepSeek"}
-                            {m.aiModel ? ` · ${m.aiModel}` : ""}
-                          </span>
-                        )}
                         {timeStr && <span className="chat-msg-time">{timeStr}</span>}
                       </div>
-                      {(viewAll || isUser) && m.context && (
-                        <div className="chat-msg-context">📍 {m.context}</div>
-                      )}
                       <div className="chat-msg-text">
                         <ChatRichText text={m.text} />
                       </div>
