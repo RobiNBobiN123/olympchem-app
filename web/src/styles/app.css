@@ -6221,3 +6221,45 @@ html[data-theme="dark"] .molecule-caption,
 html[data-theme="dark"] .reaction-scheme-caption {
   color: #334155;
 }
+
+.ed-warn-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #FEF3C7;
+  border: 1px solid #FCD34D;
+  color: #92400E;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+html[data-theme="dark"] .ed-warn-pill {
+  background: #2C2109;
+  border-color: #B45309;
+  color: #FDE68A;
+}
+
+html[data-theme="dark"] .account-access-line,
+html[data-theme="dark"] .real-summary-kicker,
+html[data-theme="dark"] .chain-slot-placeholder,
+html[data-theme="dark"] .km-protected,
+html[data-theme="dark"] .ed-collapse-link,
+html[data-theme="dark"] .palette-toggle {
+  color: #C4B5FD;
+}
+
+html[data-theme="dark"] .real-media-head {
+  color: #93C5FD;
+}
+
+html[data-theme="dark"] .chain-correct-title,
+html[data-theme="dark"] .chain-correct-line {
+  color: #86EFAC;
+}
+
+html[data-theme="dark"] .auth-error,
+html[data-theme="dark"] .content-notice-close,
+html[data-theme="dark"] .auth-ping-badge.is-fail {
+  color: #FCA5A5;
+}

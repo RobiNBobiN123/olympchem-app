@@ -424,19 +424,7 @@ export function BlockEditor({
                 <div className="block-fields">
                   {isSimple && !pureChem && (
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          padding: "2px 9px",
-                          borderRadius: 999,
-                          background: "#FEF3C7",
-                          border: "1px solid #FCD34D",
-                          color: "#92400E",
-                          fontSize: 11.5,
-                          fontWeight: 800,
-                        }}
-                      >
+                      <span className="ed-warn-pill">
                         Мат-формула (LaTeX)
                       </span>
                     </div>

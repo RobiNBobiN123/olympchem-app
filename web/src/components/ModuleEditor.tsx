@@ -339,7 +339,7 @@ export function ModuleEditor({
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
-          background: "#FFFFFF",
+          background: "var(--surface)",
           border: "2px solid var(--border)",
           borderRadius: 14,
           padding: "7px 10px",
@@ -606,8 +606,8 @@ export function ModuleEditor({
           className="ed-simple-toolbar"
           data-testid="ed-simple-toolbar"
           style={{
-            background: "#FFFFFF",
-            border: "2px solid #C4B5FD",
+            background: "var(--surface)",
+            border: "2px solid var(--border-strong)",
             borderRadius: 16,
             padding: "10px 12px",
             display: "flex",

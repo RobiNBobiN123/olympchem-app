@@ -336,7 +336,7 @@ export function WindingPath({
                     </>
                   ) : isPartial ? (
                     <>
-                      <circle cx="40" cy="40" r="37" fill="#FFFFFF" />
+                      <circle cx="40" cy="40" r="37" fill="var(--surface)" />
                       <g clipPath={`url(#${clipCircleId})`}>
                         <path d={wavePath} fill="var(--sec-accent)" />
                         <path
@@ -350,7 +350,7 @@ export function WindingPath({
                           y="41.5"
                           textAnchor="middle"
                           dominantBaseline="central"
-                          fill="#1E293B"
+                          fill="var(--ink)"
                           fontFamily="var(--font-display)"
                           fontWeight="900"
                           fontSize="27"
@@ -387,8 +387,8 @@ export function WindingPath({
                         cx="40"
                         cy="40"
                         r="37"
-                        fill="#FFFFFF"
-                        stroke={isCurrentTarget ? "var(--sec-accent)" : "#CBD5E1"}
+                        fill="var(--surface)"
+                        stroke={isCurrentTarget ? "var(--sec-accent)" : "var(--border-strong)"}
                         strokeWidth={isCurrentTarget ? "3.2" : "3"}
                       />
                       <text
@@ -396,7 +396,7 @@ export function WindingPath({
                         y="41.5"
                         textAnchor="middle"
                         dominantBaseline="central"
-                        fill={isCurrentTarget ? "var(--sec-ink)" : "#64748B"}
+                        fill={isCurrentTarget ? "var(--sec-ink)" : "var(--ink-muted)"}
                         fontFamily="var(--font-display)"
                         fontWeight="900"
                         fontSize="27"
