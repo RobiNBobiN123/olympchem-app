@@ -97,6 +97,7 @@ export function App() {
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [unreadUserChats, setUnreadUserChats] = useState(0);
   const [unreadAdminChats, setUnreadAdminChats] = useState(0);
+  const [chatOpen, setChatOpen] = useState(false);
 
   const scrollHostRef = useRef<HTMLElement | null>(null);
 
@@ -116,6 +117,7 @@ export function App() {
     setContentNotice(null);
     setUnreadUserChats(0);
     setUnreadAdminChats(0);
+    setChatOpen(false);
     setActiveTab("path");
   }, []);
 
@@ -447,6 +449,7 @@ export function App() {
     setContentNotice(null);
     setUnreadUserChats(0);
     setUnreadAdminChats(0);
+    setChatOpen(false);
     saveSession(nextSession);
     setSession(nextSession);
     setState(loadProgressState(nextSession.code));
@@ -613,6 +616,16 @@ export function App() {
   }, [session]);
 
   const isModalOpen = Boolean(previewLesson || activeBankProblem || activeLesson);
+  const isRealProblemOpen = Boolean(
+    activeTab === "bank" && chatContextMeta?.kind === "real_problem"
+  );
+  const canUseChat = Boolean(isModalOpen || isRealProblemOpen);
+
+  useEffect(() => {
+    if (!canUseChat) {
+      setChatOpen(false);
+    }
+  }, [canUseChat]);
 
   useEffect(() => {
     if (!isModalOpen) {
@@ -790,6 +803,8 @@ export function App() {
               onOpenProblem={(pb) => void handleOpenBankProblem(pb)}
               onToggleRealSolved={handleToggleRealSolved}
               onActivityChange={setBankActivityLabel}
+              onOpenChat={() => setChatOpen(true)}
+              chatUnreadCount={unreadUserChats}
               onDeviceRevoked={handleLogout}
             />
           )}
@@ -943,6 +958,8 @@ export function App() {
             onCompleteStep={handleCompleteStep}
             onCompleteAllSteps={handleCompleteAllSteps}
             onStepChange={setActiveStepInfo}
+            onOpenChat={() => setChatOpen(true)}
+            chatUnreadCount={unreadUserChats}
             onClose={() => {
               setPreviewLesson(null);
               setActiveBankProblem(null);
@@ -964,13 +981,16 @@ export function App() {
           />
         )}
 
-        {(!isAdmin || activeTab !== "admin" || isModalOpen) && (
+        {canUseChat && (
           <SupportChatWidget
             session={session}
             contextLabel={currentActivity}
             contextMeta={chatContextMeta}
             unreadCount={unreadUserChats}
             insideModal={isModalOpen}
+            open={chatOpen}
+            hideFab={true}
+            onOpenChange={setChatOpen}
             onUnreadChange={setUnreadUserChats}
           />
         )}

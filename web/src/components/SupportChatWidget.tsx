@@ -10,6 +10,9 @@ export interface SupportChatWidgetProps {
   contextMeta?: ChatContextMeta;
   unreadCount: number;
   insideModal?: boolean;
+  open?: boolean;
+  hideFab?: boolean;
+  onOpenChange?: (nextOpen: boolean) => void;
   onUnreadChange: (nextCount: number) => void;
 }
 
@@ -21,6 +24,49 @@ function formatTimeHHMM(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+export function AiChatFooterButton({
+  unreadCount = 0,
+  onClick,
+  testId = "modal-ai-chat-btn",
+}: {
+  unreadCount?: number;
+  onClick: () => void;
+  testId?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className="btn-3d is-ai-soft btn-ai-square"
+      data-testid={testId}
+      aria-label="Чат с ИИ-наставником"
+      title="Чат с ИИ-наставником"
+      onClick={onClick}
+    >
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+        <path d="M12 8v1" />
+        <path d="M12 15v1" />
+        <path d="M8.5 11.5h1" />
+        <path d="M14.5 11.5h1" />
+        <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+      </svg>
+      {unreadCount > 0 && (
+        <span className="btn-ai-badge">{unreadCount > 9 ? "9+" : unreadCount}</span>
+      )}
+    </button>
+  );
 }
 
 function MessengerBubbleIcon({ size = 48 }: { size?: number }) {
@@ -51,9 +97,23 @@ export function SupportChatWidget({
   contextMeta,
   unreadCount,
   insideModal,
+  open: controlledOpen,
+  hideFab,
+  onOpenChange,
   onUnreadChange,
 }: SupportChatWidgetProps) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (onOpenChange) {
+        onOpenChange(next);
+      } else {
+        setInternalOpen(next);
+      }
+    },
+    [onOpenChange]
+  );
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<"human" | "deepseek">("human");
   const [quota, setQuota] = useState<ChatQuotaInfo | null>(null);
@@ -163,7 +223,7 @@ export function SupportChatWidget({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open]);
+  }, [open, setOpen]);
 
   // Auto-scroll to bottom on open, new messages, or typing indicator
   useEffect(() => {
@@ -277,18 +337,20 @@ export function SupportChatWidget({
 
   return (
     <>
-      <button
-        type="button"
-        className={`chat-fab ${insideModal ? "is-in-modal" : ""}`}
-        data-testid="support-chat-fab"
-        aria-label="Чат с наставником"
-        onClick={() => setOpen(true)}
-      >
-        <MessengerBubbleIcon size={48} />
-        {unreadCount > 0 && (
-          <span className="chat-fab-badge">{unreadCount > 9 ? "9+" : unreadCount}</span>
-        )}
-      </button>
+      {!hideFab && (
+        <button
+          type="button"
+          className={`chat-fab ${insideModal ? "is-in-modal" : ""}`}
+          data-testid="support-chat-fab"
+          aria-label="Чат с наставником"
+          onClick={() => setOpen(true)}
+        >
+          <MessengerBubbleIcon size={48} />
+          {unreadCount > 0 && (
+            <span className="chat-fab-badge">{unreadCount > 9 ? "9+" : unreadCount}</span>
+          )}
+        </button>
+      )}
 
       {open && (
         <div

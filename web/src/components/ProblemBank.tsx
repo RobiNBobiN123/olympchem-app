@@ -76,6 +76,8 @@ interface ProblemBankProps {
   onOpenProblem: (problem: BankProblem) => void;
   onToggleRealSolved: (problemId: number) => void;
   onActivityChange?: (label: string | null) => void;
+  onOpenChat?: () => void;
+  chatUnreadCount?: number;
   onDeviceRevoked?: () => void;
 }
 
@@ -114,6 +116,8 @@ export function ProblemBank({
   onOpenProblem,
   onToggleRealSolved,
   onActivityChange,
+  onOpenChat,
+  chatUnreadCount = 0,
   onDeviceRevoked,
 }: ProblemBankProps) {
   const [mode, setMode] = useState<BankMode>(() =>
@@ -1168,6 +1172,8 @@ export function ProblemBank({
               }
             }}
             onToggleSolved={onToggleRealSolved}
+            onOpenChat={onOpenChat}
+            chatUnreadCount={chatUnreadCount}
             onClose={() => setSelectedRealId(null)}
           />
         ) : (

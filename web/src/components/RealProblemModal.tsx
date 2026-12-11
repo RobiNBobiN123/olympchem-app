@@ -19,6 +19,7 @@ import {
 import { RealProblem } from "../types";
 import { getGroupLabel, getOlympiadLabel, getSectionLabel, getTourLabel } from "./bankMeta";
 import { ChemRichText } from "./ChemRichText";
+import { AiChatFooterButton } from "./SupportChatWidget";
 import { TheoryBlocks } from "./TheoryBlocks";
 
 interface RealProblemModalProps {
@@ -30,6 +31,8 @@ interface RealProblemModalProps {
   onPrev: () => void;
   onNext: () => void;
   onToggleSolved: (id: number) => void;
+  onOpenChat?: () => void;
+  chatUnreadCount?: number;
   onClose: () => void;
 }
 
@@ -61,6 +64,8 @@ export function RealProblemModal({
   onPrev,
   onNext,
   onToggleSolved,
+  onOpenChat,
+  chatUnreadCount = 0,
   onClose,
 }: RealProblemModalProps) {
   const [trapsOpen, setTrapsOpen] = useState(false);
@@ -418,7 +423,7 @@ export function RealProblemModal({
         </div>
       </div>
 
-      <div className="modal-footer real-modal-footer">
+      <div className={`modal-footer real-modal-footer ${onOpenChat ? "has-ai-btn" : ""}`}>
         <button
           type="button"
           className="btn-3d is-secondary real-nav-btn"
@@ -429,6 +434,14 @@ export function RealProblemModal({
         >
           <ArrowLeft size={18} />
         </button>
+
+        {onOpenChat && (
+          <AiChatFooterButton
+            unreadCount={chatUnreadCount}
+            onClick={onOpenChat}
+            testId="real-ai-chat-btn"
+          />
+        )}
 
         <button
           type="button"

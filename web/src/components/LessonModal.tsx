@@ -21,6 +21,7 @@ import { ChainExerciseView, evaluateChain } from "./ChainExerciseView";
 import { ChemRichText } from "./ChemRichText";
 import { MoleculeSvg } from "./MoleculeSvg";
 import { evaluateMultiPart, MultiPartExerciseView } from "./MultiPartExerciseView";
+import { AiChatFooterButton } from "./SupportChatWidget";
 import { TheoryBlocks } from "./TheoryBlocks";
 
 interface LessonModalProps {
@@ -35,6 +36,8 @@ interface LessonModalProps {
     stepTitle: string;
     testOutMode: boolean;
   }) => void;
+  onOpenChat?: () => void;
+  chatUnreadCount?: number;
   onClose: () => void;
 }
 
@@ -62,6 +65,8 @@ export function LessonModal({
   onCompleteStep,
   onCompleteAllSteps,
   onStepChange,
+  onOpenChat,
+  chatUnreadCount = 0,
   onClose,
 }: LessonModalProps) {
   const totalSteps = lesson.steps.length;
@@ -599,15 +604,24 @@ export function LessonModal({
       {testOutMode ? (
         <div className="modal-footer modal-footer-dual">
           {testOutPassed ? (
-            <button
-              type="button"
-              className="btn-3d btn-forward"
-              style={{ flex: 1 }}
-              data-testid="testout-finish-btn"
-              onClick={onClose}
-            >
-              Вернуться к пути
-            </button>
+            <>
+              {onOpenChat && (
+                <AiChatFooterButton
+                  unreadCount={chatUnreadCount}
+                  onClick={onOpenChat}
+                  testId="lesson-ai-chat-btn"
+                />
+              )}
+              <button
+                type="button"
+                className="btn-3d btn-forward"
+                style={{ flex: 1 }}
+                data-testid="testout-finish-btn"
+                onClick={onClose}
+              >
+                Вернуться к пути
+              </button>
+            </>
           ) : !currAnswer.checked ? (
             <>
               <button
@@ -618,6 +632,13 @@ export function LessonModal({
                 <ArrowLeft size={18} />
                 <span>К уроку</span>
               </button>
+              {onOpenChat && (
+                <AiChatFooterButton
+                  unreadCount={chatUnreadCount}
+                  onClick={onOpenChat}
+                  testId="lesson-ai-chat-btn"
+                />
+              )}
               <button
                 type="button"
                 className="btn-3d btn-forward"
@@ -640,6 +661,13 @@ export function LessonModal({
               >
                 К теории
               </button>
+              {onOpenChat && (
+                <AiChatFooterButton
+                  unreadCount={chatUnreadCount}
+                  onClick={onOpenChat}
+                  testId="lesson-ai-chat-btn"
+                />
+              )}
               <button
                 type="button"
                 className="btn-3d btn-forward"
@@ -649,16 +677,25 @@ export function LessonModal({
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              className="btn-3d btn-forward"
-              style={{ flex: 1 }}
-              data-testid="testout-next-btn"
-              onClick={() => setTestOutPos((p) => Math.min(testOutIndices.length - 1, p + 1))}
-            >
-              <span>Следующий вопрос</span>
-              <ArrowRight size={18} />
-            </button>
+            <>
+              {onOpenChat && (
+                <AiChatFooterButton
+                  unreadCount={chatUnreadCount}
+                  onClick={onOpenChat}
+                  testId="lesson-ai-chat-btn"
+                />
+              )}
+              <button
+                type="button"
+                className="btn-3d btn-forward"
+                style={{ flex: 1 }}
+                data-testid="testout-next-btn"
+                onClick={() => setTestOutPos((p) => Math.min(testOutIndices.length - 1, p + 1))}
+              >
+                <span>Следующий вопрос</span>
+                <ArrowRight size={18} />
+              </button>
+            </>
           )}
         </div>
       ) : (
@@ -673,6 +710,14 @@ export function LessonModal({
             <ArrowLeft size={18} />
             <span>Назад</span>
           </button>
+
+          {onOpenChat && (
+            <AiChatFooterButton
+              unreadCount={chatUnreadCount}
+              onClick={onOpenChat}
+              testId="lesson-ai-chat-btn"
+            />
+          )}
 
           {!activeStep ? (
             <button type="button" className="btn-3d btn-forward" onClick={onClose}>

@@ -1505,6 +1505,16 @@ function buildEmptyChatThread(record, deviceId) {
   };
 }
 
+function sanitizeChatMessagesForUser(messages, isAdminUser) {
+  if (!Array.isArray(messages)) return [];
+  if (isAdminUser) return messages;
+  return messages.map((m) => {
+    if (!m || typeof m !== "object") return m;
+    const { aiProvider: _p, aiModel: _m, ...rest } = m;
+    return rest;
+  });
+}
+
 async function maybeReplyWithDeepSeek(
   thread,
   latestContext,
@@ -2212,6 +2222,8 @@ export function createApiMiddleware() {
             ? allMsgs.filter((m) => (m.scopeKey || "general") === scopeParam)
             : allMsgs;
 
+        const isAdminUser =
+          auth.record.role === "root_admin" || auth.record.role === "admin";
         const thread = existing
           ? {
               code: auth.record.code,
@@ -2220,13 +2232,11 @@ export function createApiMiddleware() {
               updatedAt: existing.updatedAt || "",
               unreadByAdmin: Number(existing.unreadByAdmin || 0),
               unreadByUser: Number(existing.unreadByUser || 0),
-              messages: visibleMsgs,
+              messages: sanitizeChatMessagesForUser(visibleMsgs, isAdminUser),
             }
           : buildEmptyChatThread(auth.record, auth.deviceId);
 
         const cfg = loadAiConfig();
-        const isAdminUser =
-          auth.record.role === "root_admin" || auth.record.role === "admin";
         const quota = isAdminUser
           ? {
               enabled: isAiConfigured(cfg),
@@ -2358,12 +2368,13 @@ export function createApiMiddleware() {
             }
           : getUserQuotaSnapshot(auth.record.code, cfg);
 
-        const responseThread = returnCurrentOnly
-          ? {
-              ...thread,
-              messages: thread.messages.filter((m) => (m.scopeKey || "general") === scopeKey),
-            }
-          : thread;
+        const rawMsgs = returnCurrentOnly
+          ? thread.messages.filter((m) => (m.scopeKey || "general") === scopeKey)
+          : thread.messages;
+        const responseThread = {
+          ...thread,
+          messages: sanitizeChatMessagesForUser(rawMsgs, isAdminUser),
+        };
 
         sendJson(req, res, 200, {
           ok: true,
