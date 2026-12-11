@@ -5885,18 +5885,61 @@ html.is-tg-mini-app .phone-shell {
 html[data-theme="dark"] .modal-overlay,
 html[data-theme="dark"] .modal-body,
 html[data-theme="dark"] .auth-card,
+html[data-theme="dark"] .auth-input,
 html[data-theme="dark"] .sheet-panel,
 html[data-theme="dark"] .chat-modal-panel,
+html[data-theme="dark"] .chat-modal-head,
 html[data-theme="dark"] .chat-composer-wrap,
+html[data-theme="dark"] .chat-composer,
+html[data-theme="dark"] .chat-composer-input:focus,
+html[data-theme="dark"] .chat-scope-toggle,
+html[data-theme="dark"] .chat-escalate-btn,
 html[data-theme="dark"] .ed-card,
+html[data-theme="dark"] .ed-sticky-bar,
+html[data-theme="dark"] .ed-module-head,
+html[data-theme="dark"] .ed-ribbon-card,
+html[data-theme="dark"] .ed-step-card,
+html[data-theme="dark"] .ed-preview-box,
+html[data-theme="dark"] .ed-mol-row,
+html[data-theme="dark"] .ed-scheme-group,
+html[data-theme="dark"] .ed-simple-toolbar,
+html[data-theme="dark"] .admin-top-card,
+html[data-theme="dark"] .admin-mod-card,
+html[data-theme="dark"] .admin-chat-header,
+html[data-theme="dark"] .admin-chat-item,
+html[data-theme="dark"] .admin-chat-thread,
+html[data-theme="dark"] .admin-chat-thread-top,
 html[data-theme="dark"] .ai-cfg-card,
 html[data-theme="dark"] .ai-cfg-head,
 html[data-theme="dark"] .ai-cfg-subbox,
 html[data-theme="dark"] .info-block,
 html[data-theme="dark"] .bank-card,
+html[data-theme="dark"] .bank-mode-btn,
+html[data-theme="dark"] .bank-search-input,
+html[data-theme="dark"] .bank-year-select,
+html[data-theme="dark"] .bank-sort-control,
+html[data-theme="dark"] .bank-load-more-btn,
 html[data-theme="dark"] .real-statement-card,
+html[data-theme="dark"] .real-media-box.is-solution,
 html[data-theme="dark"] .accordion-body,
-html[data-theme="dark"] .option-card {
+html[data-theme="dark"] .option-card,
+html[data-theme="dark"] .numeric-input,
+html[data-theme="dark"] .retry-pill,
+html[data-theme="dark"] .reveal-pill,
+html[data-theme="dark"] .chain-node-card,
+html[data-theme="dark"] .chain-slot-btn,
+html[data-theme="dark"] .chain-opt-card,
+html[data-theme="dark"] .chain-correct-box,
+html[data-theme="dark"] .multipart-card,
+html[data-theme="dark"] .palette-dock,
+html[data-theme="dark"] .sym-chip,
+html[data-theme="dark"] .icon-sq-btn,
+html[data-theme="dark"] .km-role-btn,
+html[data-theme="dark"] .km-fresh-item,
+html[data-theme="dark"] .km-presence-box,
+html[data-theme="dark"] .km-device-list,
+html[data-theme="dark"] .apk-update-card,
+html[data-theme="dark"] .content-loading-pill {
   background: var(--surface);
   color: var(--ink);
   border-color: var(--border);
@@ -5915,24 +5958,183 @@ html[data-theme="dark"] .accordion-btn,
 html[data-theme="dark"] .theory-callout,
 html[data-theme="dark"] .theory-formula,
 html[data-theme="dark"] .real-acc-body,
+html[data-theme="dark"] .real-media-box,
 html[data-theme="dark"] .sheet-option,
-html[data-theme="dark"] .bank-search-input,
+html[data-theme="dark"] .hint-body,
+html[data-theme="dark"] .chain-node-card.is-blank,
 html[data-theme="dark"] .ed-input,
+html[data-theme="dark"] .ed-select,
 html[data-theme="dark"] .ed-textarea,
+html[data-theme="dark"] .ed-cell-input,
 html[data-theme="dark"] .chat-composer-input,
+html[data-theme="dark"] .insert-module-btn,
+html[data-theme="dark"] .add-block-bar,
+html[data-theme="dark"] .km-access-box,
 html[data-theme="dark"] .filter-pill,
 html[data-theme="dark"] .mini-chip-btn,
-html[data-theme="dark"] .admin-chat-item {
+html[data-theme="dark"] .apk-update-progress-bar {
   background: var(--surface-subtle);
   color: var(--ink);
   border-color: var(--border);
 }
 
 html[data-theme="dark"] .bank-mode-btn.is-active,
-html[data-theme="dark"] .chat-msg.is-admin {
+html[data-theme="dark"] .chat-msg.is-admin,
+html[data-theme="dark"] .admin-chat-messages .chat-msg.is-incoming,
+html[data-theme="dark"] .ed-cell-input.is-head,
+html[data-theme="dark"] .km-ver-pill,
+html[data-theme="dark"] .km-badge.is-offline,
+html[data-theme="dark"] .km-device-chip,
+html[data-theme="dark"] .bank-year-pill,
+html[data-theme="dark"] .ai-cfg-status-pill.is-off {
   background: #1E293B;
   color: var(--ink);
   border-color: var(--border-strong);
+}
+
+html[data-theme="dark"] .btn-3d:disabled {
+  background: #1E293B;
+  color: #64748B;
+  box-shadow: 0 5px 0 #0B1220;
+}
+
+/* Lesson Callouts (Remember / Algorithm / Trap / Trap Callout) */
+html[data-theme="dark"] .sirius-callout.is-remember {
+  background: #0F253A;
+  border-color: #1D4E7A;
+  color: #E2E8F0;
+}
+html[data-theme="dark"] .sirius-callout.is-remember .sirius-callout-head {
+  color: #7DD3FC;
+}
+
+html[data-theme="dark"] .sirius-callout.is-algorithm {
+  background: #0D291C;
+  border-color: #166534;
+  color: #E2E8F0;
+}
+html[data-theme="dark"] .sirius-callout.is-algorithm .sirius-callout-head {
+  color: #86EFAC;
+}
+
+html[data-theme="dark"] .sirius-callout.is-trap,
+html[data-theme="dark"] .trap-callout {
+  background: #2C2109;
+  border-color: #B45309;
+  color: #FEF3C7;
+}
+html[data-theme="dark"] .sirius-callout.is-trap .sirius-callout-head {
+  color: #FDE047;
+}
+
+html[data-theme="dark"] .sirius-callout-body,
+html[data-theme="dark"] .trap-callout .sirius-callout-body {
+  color: #E2E8F0;
+}
+
+/* Success / Green semantic boxes */
+html[data-theme="dark"] .quiz-opt.is-correct,
+html[data-theme="dark"] .quiz-feedback.is-ok,
+html[data-theme="dark"] .numeric-input.is-ok,
+html[data-theme="dark"] .chain-node-card.is-ok,
+html[data-theme="dark"] .chain-arrow-slot.is-ok,
+html[data-theme="dark"] .multipart-card.is-ok,
+html[data-theme="dark"] .testout-success-card,
+html[data-theme="dark"] .bank-card.is-done,
+html[data-theme="dark"] .km-fresh-box,
+html[data-theme="dark"] .admin-mode-pill,
+html[data-theme="dark"] .km-online-bar,
+html[data-theme="dark"] .km-badge.is-ok,
+html[data-theme="dark"] .km-badge.is-online,
+html[data-theme="dark"] .chain-status-pill.is-ok,
+html[data-theme="dark"] .bank-kind-pill.is-sol,
+html[data-theme="dark"] .apk-update-ver-pill,
+html[data-theme="dark"] .ai-cfg-test-res.is-ok,
+html[data-theme="dark"] .ai-cfg-status-pill.is-on {
+  background: #102B1C;
+  border-color: #15803D;
+  color: #86EFAC;
+}
+
+/* Error / Danger semantic boxes */
+html[data-theme="dark"] .multipart-card.is-err,
+html[data-theme="dark"] .chat-error,
+html[data-theme="dark"] .content-notice-bar,
+html[data-theme="dark"] .apk-update-error,
+html[data-theme="dark"] .ai-cfg-test-res.is-err,
+html[data-theme="dark"] .ai-cfg-warn-box.is-err,
+html[data-theme="dark"] .km-badge.is-err,
+html[data-theme="dark"] .chain-status-pill.is-err,
+html[data-theme="dark"] .km-alert-badge,
+html[data-theme="dark"] .bank-reset-link,
+html[data-theme="dark"] .mini-chip-btn.is-danger,
+html[data-theme="dark"] .icon-sq-btn.is-danger {
+  background: #331319;
+  border-color: #991B1B;
+  color: #FCA5A5;
+}
+
+/* Warning / Amber semantic boxes */
+html[data-theme="dark"] .ai-cfg-warn-box,
+html[data-theme="dark"] .apk-update-hint,
+html[data-theme="dark"] .real-acc-btn.is-trap,
+html[data-theme="dark"] .testout-btn,
+html[data-theme="dark"] .real-meta-chip.is-reaction,
+html[data-theme="dark"] .bank-kind-pill.is-multi,
+html[data-theme="dark"] .oly-pill.is-mosh_ze,
+html[data-theme="dark"] .km-custom-pill,
+html[data-theme="dark"] .admin-mode-pill.is-local {
+  background: #2C2109;
+  border-color: #B45309;
+  color: #FDE68A;
+}
+
+/* Info / Blue & Violet semantic boxes */
+html[data-theme="dark"] .real-visual-note,
+html[data-theme="dark"] .bank-kind-pill.is-media,
+html[data-theme="dark"] .bank-grade-pill,
+html[data-theme="dark"] .oly-pill.is-vsosh_re,
+html[data-theme="dark"] .km-badge.is-user,
+html[data-theme="dark"] .admin-info-banner,
+html[data-theme="dark"] .admin-chat-item.is-unread,
+html[data-theme="dark"] .admin-chat-messages .chat-msg.is-incoming .chat-msg-context,
+html[data-theme="dark"] .chat-context-pill,
+html[data-theme="dark"] .chat-context-bar,
+html[data-theme="dark"] .chat-escalate-btn.is-active,
+html[data-theme="dark"] .chat-ai-provider-pill.is-primary,
+html[data-theme="dark"] .apk-update-icon {
+  background: #10253E;
+  border-color: #1D4ED8;
+  color: #93C5FD;
+}
+
+html[data-theme="dark"] .real-summary-box,
+html[data-theme="dark"] .chain-opt-card.is-selected,
+html[data-theme="dark"] .chain-arrow-slot,
+html[data-theme="dark"] .km-access-summary,
+html[data-theme="dark"] .path-access-note,
+html[data-theme="dark"] .palette-header,
+html[data-theme="dark"] .km-role-btn.is-admin.is-active,
+html[data-theme="dark"] .account-avatar.is-root_admin,
+html[data-theme="dark"] .account-avatar.is-admin,
+html[data-theme="dark"] .block-type-badge,
+html[data-theme="dark"] .chain-badge.is-blank,
+html[data-theme="dark"] .oly-pill.is-vsosh_ze,
+html[data-theme="dark"] .bank-kind-pill.is-chain,
+html[data-theme="dark"] .bank-grp-pill,
+html[data-theme="dark"] .chat-ai-provider-pill.is-fallback,
+html[data-theme="dark"] .insert-module-btn:hover,
+html[data-theme="dark"] .sym-chip:hover,
+html[data-theme="dark"] .insert-inline-btn:hover {
+  background: #1F1C3D;
+  border-color: #4F46E5;
+  color: #C7D2FE;
+}
+
+html[data-theme="dark"] .bank-tour-pill {
+  background: #3B162C;
+  border-color: #9D174D;
+  color: #F9A8D4;
 }
 
 html[data-theme="dark"] .filter-pill.is-active,
@@ -5948,6 +6150,8 @@ html[data-theme="dark"] .option-card.is-selected {
   border-color: var(--sec-accent);
 }
 
+html[data-theme="dark"] .chem-table th,
+html[data-theme="dark"] .chem-table td,
 html[data-theme="dark"] .theory-table th,
 html[data-theme="dark"] .theory-table td {
   border-color: var(--border);
@@ -5955,8 +6159,29 @@ html[data-theme="dark"] .theory-table td {
   color: var(--ink);
 }
 
+html[data-theme="dark"] .chem-table th,
 html[data-theme="dark"] .theory-table th {
   background: #1E293B;
+}
+
+html[data-theme="dark"] .formula-block,
+html[data-theme="dark"] .chem-display-inline,
+html[data-theme="dark"] .chem-table-wrap {
+  scrollbar-color: #33455E #162235;
+}
+
+html[data-theme="dark"] .formula-block::-webkit-scrollbar-track,
+html[data-theme="dark"] .chem-display-inline::-webkit-scrollbar-track,
+html[data-theme="dark"] .chem-table-wrap::-webkit-scrollbar-track,
+html[data-theme="dark"] .reaction-scheme-wrap::-webkit-scrollbar-track {
+  background: #162235;
+}
+
+html[data-theme="dark"] .formula-block::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .chem-display-inline::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .chem-table-wrap::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .reaction-scheme-wrap::-webkit-scrollbar-thumb {
+  background: #33455E;
 }
 
 html[data-theme="dark"] .btn-3d.is-ai-soft {
@@ -5980,11 +6205,13 @@ html[data-theme="dark"] .bank-card-title {
   color: var(--ink);
 }
 
-/* Keep 2D molecular SVG cards & PDF scans crisp white paper in dark mode */
+/* Keep 2D molecular SVG cards, schemes & PDF scans crisp white paper in dark mode */
 html[data-theme="dark"] .molecule-card,
+html[data-theme="dark"] .reaction-scheme-wrap,
 html[data-theme="dark"] .reaction-scheme-card,
 html[data-theme="dark"] .chat-mol-card,
-html[data-theme="dark"] .real-media-thumb-btn {
+html[data-theme="dark"] .real-media-thumb-btn,
+html[data-theme="dark"] .real-lightbox-img {
   background: #FFFFFF;
   color: #0F172A;
   border-color: var(--border-strong);

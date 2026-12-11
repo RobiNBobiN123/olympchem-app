@@ -68,7 +68,9 @@ export function TheoryBlocks({ blocks }: TheoryBlocksProps) {
                 {variant === "trap" && <AlertTriangle size={17} strokeWidth={2.5} />}
                 {variant === "algorithm" && <Compass size={17} strokeWidth={2.5} />}
                 {variant === "remember" && <BookMarked size={17} strokeWidth={2.5} />}
-                <span>{block.title || defaultTitles[variant]}</span>
+                <span>
+                  <ChemRichText text={block.title || defaultTitles[variant]} />
+                </span>
               </div>
               <div className="sirius-callout-body">
                 <ChemRichText text={block.text} />
