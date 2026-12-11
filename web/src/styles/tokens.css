@@ -80,3 +80,45 @@ html.is-android-native {
   --sec-soft: #FCEAF2;
   --sec-ink: #7F1D48;
 }
+
+html[data-theme="dark"] {
+  --backdrop: #070D19;
+  --surface: #0F172A;
+  --surface-subtle: #162235;
+  --ink: #F1F5F9;
+  --ink-muted: #94A3B8;
+  --border: #243247;
+  --border-strong: #33455E;
+
+  --danger-soft: #3B1219;
+}
+
+html[data-theme="dark"] .phone-shell[data-section="inorganic"] {
+  --sec-soft: #173314;
+  --sec-ink: #A3E635;
+}
+
+html[data-theme="dark"] .phone-shell[data-section="physical"] {
+  --sec-soft: #102D42;
+  --sec-ink: #7DD3FC;
+}
+
+html[data-theme="dark"] .phone-shell[data-section="organic"] {
+  --sec-soft: #3A250A;
+  --sec-ink: #FDBA74;
+}
+
+html[data-theme="dark"] .phone-shell[data-section="analytical"] {
+  --sec-soft: #0C3530;
+  --sec-ink: #5EEAD4;
+}
+
+html[data-theme="dark"] .phone-shell[data-section="general"] {
+  --sec-soft: #1E1F4B;
+  --sec-ink: #A5B4FC;
+}
+
+html[data-theme="dark"] .phone-shell[data-section="biochem_polymers"] {
+  --sec-soft: #3D162B;
+  --sec-ink: #F9A8D4;
+}

@@ -983,7 +983,7 @@ button:focus-visible {
   align-items: center;
   gap: 10px;
   padding: calc(12px + var(--app-safe-top)) 14px 12px;
-  background: #2C1259;
+  background: linear-gradient(135deg, #0F1D2E 0%, #172B44 100%);
   color: #FFFFFF;
 }
 
@@ -5825,4 +5825,172 @@ html.is-tg-mini-app .phone-shell {
   background: #FEF2F2;
   border-color: #FCA5A5;
   color: #991B1B;
+}
+
+/* ==================== CABINET THEME PICKER ==================== */
+.theme-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.theme-option-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 11px 6px;
+  border-radius: 14px;
+  border: 2px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 800;
+  text-align: center;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 90ms ease;
+}
+
+.theme-option-btn:active {
+  transform: scale(0.97);
+}
+
+.theme-option-btn.is-active {
+  border-color: var(--sec-accent);
+  background: var(--sec-soft);
+  color: var(--sec-ink);
+}
+
+.theme-swatch {
+  width: 28px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1.5px solid var(--border-strong);
+  display: inline-block;
+}
+
+.theme-swatch.is-light {
+  background: linear-gradient(135deg, #FFFFFF 55%, #E2E8F0 55%);
+}
+
+.theme-swatch.is-dark {
+  background: linear-gradient(135deg, #0F172A 55%, #1E293B 55%);
+}
+
+.theme-swatch.is-system {
+  background: linear-gradient(135deg, #FFFFFF 50%, #0F172A 50%);
+}
+
+/* ==================== DARK THEME SURFACE OVERRIDES ==================== */
+html[data-theme="dark"] .modal-overlay,
+html[data-theme="dark"] .modal-body,
+html[data-theme="dark"] .auth-card,
+html[data-theme="dark"] .sheet-panel,
+html[data-theme="dark"] .chat-modal-panel,
+html[data-theme="dark"] .chat-composer-wrap,
+html[data-theme="dark"] .ed-card,
+html[data-theme="dark"] .ai-cfg-card,
+html[data-theme="dark"] .ai-cfg-head,
+html[data-theme="dark"] .ai-cfg-subbox,
+html[data-theme="dark"] .info-block,
+html[data-theme="dark"] .bank-card,
+html[data-theme="dark"] .real-statement-card,
+html[data-theme="dark"] .accordion-body,
+html[data-theme="dark"] .option-card {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--border);
+}
+
+html[data-theme="dark"] .auth-gate {
+  background: radial-gradient(circle at top, #132A22 0%, #070D19 60%);
+}
+
+html[data-theme="dark"] .progress-track,
+html[data-theme="dark"] .bank-mode-switch,
+html[data-theme="dark"] .chat-messages,
+html[data-theme="dark"] .chat-quota-bar,
+html[data-theme="dark"] .ai-cfg-body,
+html[data-theme="dark"] .accordion-btn,
+html[data-theme="dark"] .theory-callout,
+html[data-theme="dark"] .theory-formula,
+html[data-theme="dark"] .real-acc-body,
+html[data-theme="dark"] .sheet-option,
+html[data-theme="dark"] .bank-search-input,
+html[data-theme="dark"] .ed-input,
+html[data-theme="dark"] .ed-textarea,
+html[data-theme="dark"] .chat-composer-input,
+html[data-theme="dark"] .filter-pill,
+html[data-theme="dark"] .mini-chip-btn,
+html[data-theme="dark"] .admin-chat-item {
+  background: var(--surface-subtle);
+  color: var(--ink);
+  border-color: var(--border);
+}
+
+html[data-theme="dark"] .bank-mode-btn.is-active,
+html[data-theme="dark"] .chat-msg.is-admin {
+  background: #1E293B;
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+html[data-theme="dark"] .filter-pill.is-active,
+html[data-theme="dark"] .mini-chip-btn.is-selected,
+html[data-theme="dark"] .mini-chip-btn.is-primary {
+  background: var(--sec-accent);
+  color: #FFFFFF;
+  border-color: var(--sec-dark);
+}
+
+html[data-theme="dark"] .option-card.is-selected {
+  background: var(--sec-soft);
+  border-color: var(--sec-accent);
+}
+
+html[data-theme="dark"] .theory-table th,
+html[data-theme="dark"] .theory-table td {
+  border-color: var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .theory-table th {
+  background: #1E293B;
+}
+
+html[data-theme="dark"] .btn-3d.is-ai-soft {
+  background: #172554;
+  color: #93C5FD;
+  border-color: #2563EB;
+  box-shadow: 0 4px 0 #1D4ED8;
+}
+
+html[data-theme="dark"] .btn-3d.is-ai-soft:active:not(:disabled) {
+  box-shadow: 0 1px 0 #1D4ED8;
+}
+
+html[data-theme="dark"] .chat-msg-sender,
+html[data-theme="dark"] .chat-modal-title,
+html[data-theme="dark"] .section-title,
+html[data-theme="dark"] .lesson-h1,
+html[data-theme="dark"] .lesson-h2,
+html[data-theme="dark"] .info-block-title,
+html[data-theme="dark"] .bank-card-title {
+  color: var(--ink);
+}
+
+/* Keep 2D molecular SVG cards & PDF scans crisp white paper in dark mode */
+html[data-theme="dark"] .molecule-card,
+html[data-theme="dark"] .reaction-scheme-card,
+html[data-theme="dark"] .chat-mol-card,
+html[data-theme="dark"] .real-media-thumb-btn {
+  background: #FFFFFF;
+  color: #0F172A;
+  border-color: var(--border-strong);
+}
+
+html[data-theme="dark"] .molecule-caption,
+html[data-theme="dark"] .reaction-scheme-caption {
+  color: #334155;
 }

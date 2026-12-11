@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Award, Library, LogOut, RefreshCw, Route, Shield, X } from "lucide-react";
+import { Library, LogOut, RefreshCw, Route, Shield, User, X } from "lucide-react";
 import { resolveSessionAccess } from "./access";
 import {
   ApiRequestError,
@@ -9,7 +9,6 @@ import {
   fetchFullCurriculumForAdmin,
   fetchLessonById,
   fetchQuickProblemById,
-  fetchTrapsDeck,
   saveCurriculum,
   sendPresencePing,
   verifySessionKey,
@@ -23,12 +22,10 @@ import { ProgressView } from "./components/ProgressView";
 import { SectionHeader } from "./components/SectionHeader";
 import { SupportChatWidget } from "./components/SupportChatWidget";
 import { TrackSheet } from "./components/TrackSheet";
-import { TrapsDeck } from "./components/TrapsDeck";
 import { WindingPath } from "./components/WindingPath";
 import {
   loadProgressState,
   loadSession,
-  resetProgressState,
   restoreSessionFromTelegramCloud,
   saveProgressState,
   saveSession,
@@ -42,6 +39,13 @@ import {
   tgHapticImpact,
 } from "./telegram";
 import {
+  applyThemeMode,
+  AppThemeMode,
+  loadThemeMode,
+  saveThemeMode,
+  subscribeSystemTheme,
+} from "./theme";
+import {
   AuthSession,
   BankProblem,
   CatalogDataset,
@@ -52,7 +56,6 @@ import {
   Lesson,
   SectionId,
   TabId,
-  TrapCard,
   UserProgressState,
 } from "./types";
 
@@ -63,12 +66,13 @@ export function App() {
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [serverMode, setServerMode] = useState<"server" | "local">("server");
 
-  const [traps, setTraps] = useState<TrapCard[] | null>(null);
-  const [trapsLoading, setTrapsLoading] = useState(false);
-
   const [adminCurriculum, setAdminCurriculum] = useState<CurriculumDataset | null>(null);
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [themeMode, setThemeMode] = useState<AppThemeMode>(() => loadThemeMode());
+  const [effectiveTheme, setEffectiveTheme] = useState<"light" | "dark">(() =>
+    applyThemeMode(loadThemeMode())
+  );
 
   const [state, setState] = useState<UserProgressState>(() =>
     loadProgressState(loadSession()?.code)
@@ -108,7 +112,6 @@ export function App() {
     setSession(null);
     setCatalog(null);
     setCatalogError(null);
-    setTraps(null);
     setAdminCurriculum(null);
     setAdminError(null);
     setActiveLesson(null);
@@ -221,33 +224,20 @@ export function App() {
         ]
       : null;
 
-  // Lazy-load Traps Deck when user visits Traps tab
+  // Apply selected theme & follow OS preference when set to "system"
   useEffect(() => {
-    if (activeTab !== "traps" || !session || !userAccess.trapsAccess || traps !== null || trapsLoading) {
-      return;
-    }
-    let alive = true;
-    setTrapsLoading(true);
-    void fetchTrapsDeck(session.code)
-      .then((list) => {
-        if (!alive) return;
-        setTraps(list);
-      })
-      .catch((err) => {
-        if (!alive) return;
-        if (err instanceof ApiRequestError && err.code === "DEVICE_REVOKED") {
-          handleLogout();
-          return;
-        }
-        setContentNotice(err instanceof Error ? err.message : "Не удалось загрузить ловушки");
-      })
-      .finally(() => {
-        if (alive) setTrapsLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [activeTab, session, userAccess.trapsAccess, traps, trapsLoading, handleLogout]);
+    setEffectiveTheme(applyThemeMode(themeMode));
+    if (themeMode !== "system") return;
+    return subscribeSystemTheme(() => {
+      setEffectiveTheme(applyThemeMode("system"));
+    });
+  }, [themeMode]);
+
+  const handleChangeTheme = useCallback((next: AppThemeMode) => {
+    saveThemeMode(next);
+    setThemeMode(next);
+    setEffectiveTheme(applyThemeMode(next));
+  }, []);
 
   // Lazy-load full curriculum for Admin Studio
   const loadAdminCurriculum = useCallback(async () => {
@@ -299,8 +289,7 @@ export function App() {
     }
     if (activeBankProblem) return `Быстрая задача: ${activeBankProblem.title}`;
     if (activeTab === "bank") return bankActivityLabel || "Банк задач";
-    if (activeTab === "traps") return "Колода ловушек";
-    if (activeTab === "progress") return "Прогресс и тариф";
+    if (activeTab === "progress") return "Личный кабинет";
     if (activeTab === "admin") return "Админ-панель";
     return activeSection ? `Путь: ${activeSection.headerTitle}` : "Главная";
   }, [
@@ -377,7 +366,6 @@ export function App() {
     if (res.curriculumVersion && snap.catalogVersion && res.curriculumVersion !== snap.catalogVersion) {
       clearContentCache();
       clearRealCatalogCache();
-      setTraps(null);
       void loadUserCatalog(session.code);
     }
     if (res.access && JSON.stringify(res.access) !== snap.accessJson) {
@@ -441,7 +429,6 @@ export function App() {
     clearContentCache();
     clearRealCatalogCache();
     setCatalog(null);
-    setTraps(null);
     setAdminCurriculum(null);
     setActiveLesson(null);
     setActiveBankProblem(null);
@@ -576,23 +563,6 @@ export function App() {
     });
   };
 
-  const handleToggleTrap = (trapId: string) => {
-    setState((prev) => {
-      const exists = prev.masteredTraps.includes(trapId);
-      return {
-        ...prev,
-        masteredTraps: exists
-          ? prev.masteredTraps.filter((x) => x !== trapId)
-          : [...prev.masteredTraps, trapId],
-      };
-    });
-  };
-
-  const handleReset = () => {
-    setState(resetProgressState(session?.code));
-    setActiveTab("path");
-  };
-
   const switchTab = (tab: TabId) => {
     if (tab !== activeTab) {
       tgHapticImpact("light");
@@ -634,9 +604,11 @@ export function App() {
   }, [isModalOpen]);
 
   useEffect(() => {
-    setTelegramHeaderColor(isModalOpen ? "#2C1259" : "#FFFFFF");
+    setTelegramHeaderColor(
+      isModalOpen ? "#0F1D2E" : effectiveTheme === "dark" ? "#0F172A" : "#FFFFFF"
+    );
     setTelegramClosingConfirmation(isModalOpen);
-  }, [isModalOpen]);
+  }, [isModalOpen, effectiveTheme]);
 
   useEffect(() => {
     if (sheetOpen) {
@@ -669,7 +641,6 @@ export function App() {
         setHasUnsavedChanges(false);
         setLastSavedAt(res.savedAt ?? new Date().toISOString());
         clearRealCatalogCache();
-        setTraps(null);
         await loadUserCatalog(session.code);
       } else {
         setSaveError(res.error || "Ошибка сохранения курса");
@@ -809,37 +780,12 @@ export function App() {
             />
           )}
 
-          {activeTab === "traps" && (
-            trapsLoading ? (
-              <div className="tab-content-pad">
-                <div className="editor-empty">Загрузка колоды ловушек жюри…</div>
-              </div>
-            ) : (
-              <TrapsDeck
-                traps={traps ?? []}
-                masteredTraps={state.masteredTraps}
-                hasAccess={userAccess.trapsAccess}
-                onToggleMastered={handleToggleTrap}
-              />
-            )
-          )}
-
           {activeTab === "progress" && (
             <ProgressView
               session={session}
               access={userAccess}
-              tracks={catalog.tracks}
-              activeTrack={activeTrack}
-              completedSteps={state.completedSteps}
-              masteredCount={state.masteredTraps.length}
-              totalTraps={traps?.length ?? catalog.trapsCount ?? 0}
-              solvedQuickCount={(state.solvedBankIds ?? []).length}
-              totalQuickCount={(catalog.problemBank ?? []).length}
-              solvedRealCount={(state.solvedRealIds ?? []).length}
-              totalRealCount={catalog.realProblemsCount || catalog.totalValidProblems || 773}
-              onSelectTrack={handleSelectTrack}
-              onJumpSection={handleSelectSection}
-              onResetProgress={handleReset}
+              themeMode={themeMode}
+              onChangeTheme={handleChangeTheme}
               onLogout={handleLogout}
             />
           )}
@@ -908,22 +854,12 @@ export function App() {
 
           <button
             type="button"
-            className={`nav-item ${activeTab === "traps" ? "is-active" : ""}`}
-            data-testid="nav-traps"
-            onClick={() => switchTab("traps")}
-          >
-            <AlertTriangle size={19} strokeWidth={2.4} />
-            <span>Ловушки</span>
-          </button>
-
-          <button
-            type="button"
             className={`nav-item ${activeTab === "progress" ? "is-active" : ""}`}
             data-testid="nav-progress"
             onClick={() => switchTab("progress")}
           >
-            <Award size={19} strokeWidth={2.4} />
-            <span>Прогресс</span>
+            <User size={19} strokeWidth={2.4} />
+            <span>Кабинет</span>
           </button>
 
           {isAdmin && (
