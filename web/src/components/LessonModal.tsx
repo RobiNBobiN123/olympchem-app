@@ -293,6 +293,10 @@ export function LessonModal({
             {lesson.steps.map((st, idx) => {
               const isDone = completedSet.has(idx);
               const isCurr = idx === stepIdx;
+              const safeTitle =
+                st.stepType === "theory" || isDone || previewMode
+                  ? `${idx + 1}. ${st.title}`
+                  : `${idx + 1}. Задание`;
               return (
                 <button
                   key={idx}
@@ -300,8 +304,8 @@ export function LessonModal({
                   data-testid={`sirius-step-${idx}`}
                   className={`sirius-tile ${isDone ? "is-done" : ""} ${isCurr ? "is-current" : ""}`}
                   onClick={() => setStepIdx(idx)}
-                  title={`${idx + 1}. ${st.title}`}
-                  aria-label={`Шаг ${idx + 1}: ${st.title}${isDone ? " (пройдено)" : ""}`}
+                  title={safeTitle}
+                  aria-label={`Шаг ${safeTitle}${isDone ? " (пройдено)" : ""}`}
                   aria-current={isCurr ? "step" : undefined}
                 >
                   <StepIcon icon={st.icon} />
@@ -362,7 +366,20 @@ export function LessonModal({
         </div>
 
         <h1 className="lesson-h1">
-          <ChemRichText text={activeStep.title} />
+          <ChemRichText
+            text={
+              activeStep.stepType === "theory" ||
+              previewMode ||
+              currAnswer.checked ||
+              completedSet.has(activeRealIdx)
+                ? activeStep.title
+                : activeStep.stepType === "boss"
+                ? "Задача-босс"
+                : activeStep.stepType === "warmup"
+                ? "Разминка"
+                : "Практика"
+            }
+          />
         </h1>
 
         {activeStep.sourceNote && (
