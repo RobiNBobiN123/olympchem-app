@@ -1,0 +1,460 @@
+/* Scoped Physical Chemistry theory styles — reuses tokens.css palette only */
+
+.chem-nowrap-run {
+  display: inline;
+  white-space: nowrap;
+}
+
+.chem-nowrap-run .chem-inline .katex {
+  white-space: nowrap;
+}
+
+.chem-allow-wrap .chem-inline .katex {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.chem-display-inline {
+  max-width: 100%;
+  padding: 4px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.chem-display-inline::-webkit-scrollbar {
+  display: none;
+}
+
+.theory-blocks.is-physical {
+  container-type: inline-size;
+  gap: 14px;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.theory-blocks.is-physical .theory-p {
+  line-height: 1.65;
+  overflow-wrap: break-word;
+}
+
+.theory-blocks.is-physical .formula-block {
+  scrollbar-width: none;
+}
+
+.theory-blocks.is-physical .formula-block::-webkit-scrollbar {
+  display: none;
+}
+
+/* Lesson opening hook banner — muted surface matching app cards */
+.phys-why-banner {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1.5px solid var(--border);
+}
+
+.phys-why-label {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.phys-why-text {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+/* Variable Cards Grid — 2 columns in narrow containers (<560px), 3 on wide */
+.phys-var-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.phys-var-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+@container (min-width: 560px) {
+  .phys-var-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.phys-var-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1.5px solid var(--border);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.phys-var-sym {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--sec-accent);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.phys-var-sym .katex {
+  color: var(--sec-accent);
+}
+
+.phys-var-desc {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.phys-var-def {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.phys-var-unit {
+  margin-top: auto;
+  padding-top: 3px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ink-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Key Formula & Secondary Formulas — calm card background, subtle top badge */
+.phys-hero-formula {
+  padding: 12px 12px 10px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1.5px solid var(--border);
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.phys-hero-formula .formula-block {
+  border: none;
+  background: transparent;
+  padding: 4px 0;
+  margin: 0;
+}
+
+.phys-hero-badge {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.phys-hero-caption,
+.phys-formula-caption {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.phys-secondary-formula {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+
+/* Worked Example Cards — calm muted styling */
+.phys-example-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1.5px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.phys-example-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.phys-example-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.phys-example-title {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.phys-example-given {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.phys-example-given-lbl {
+  display: block;
+  margin-bottom: 3px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.phys-example-given-text {
+  font-size: 14.5px;
+  line-height: 1.58;
+  color: var(--ink);
+}
+
+.phys-example-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.phys-example-toggle:active {
+  transform: scale(0.99);
+}
+
+.phys-example-solution {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
+  min-width: 0;
+}
+
+.phys-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.phys-step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.phys-step-circle {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.phys-step-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+
+.phys-answer-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(34, 197, 94, 0.08);
+  border-left: 3px solid #22C55E;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.phys-answer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #16A34A;
+}
+
+.phys-answer-body {
+  font-size: 14.5px;
+  line-height: 1.58;
+  color: var(--ink);
+}
+
+/* Adaptive Table — aligns caption cleanly, zero column cutoff on narrow screens */
+.phys-adaptive-table {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.phys-table-caption {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+  text-align: left;
+}
+
+.phys-table-desktop {
+  display: none;
+}
+
+.phys-table-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@container (min-width: 560px) {
+  .phys-table-desktop {
+    display: block;
+  }
+  .phys-table-cards {
+    display: none;
+  }
+}
+
+.phys-table-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+
+.phys-table-card-head {
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.phys-table-card-sep {
+  color: var(--ink-muted);
+  margin: 0 5px;
+}
+
+.phys-table-card-lbl {
+  color: var(--ink-muted);
+}
+
+.phys-table-card-val {
+  color: var(--ink);
+}
+
+/* Dark theme harmonization using existing project palette */
+html[data-theme="dark"] .phys-why-banner,
+html[data-theme="dark"] .phys-var-card,
+html[data-theme="dark"] .phys-hero-formula,
+html[data-theme="dark"] .phys-example-card,
+html[data-theme="dark"] .phys-table-card {
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+
+html[data-theme="dark"] .phys-example-pill,
+html[data-theme="dark"] .phys-example-given,
+html[data-theme="dark"] .phys-example-toggle,
+html[data-theme="dark"] .phys-step-circle {
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+
+html[data-theme="dark"] .phys-var-sym,
+html[data-theme="dark"] .phys-var-sym .katex {
+  color: var(--sec-ink);
+}
+
+html[data-theme="dark"] .phys-answer-box {
+  background: rgba(34, 197, 94, 0.1);
+  border-left-color: #22C55E;
+}
+
+html[data-theme="dark"] .phys-answer-head {
+  color: #86EFAC;
+}

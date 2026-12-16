@@ -21,6 +21,9 @@ import { ChainExerciseView, evaluateChain } from "./ChainExerciseView";
 import { ChemRichText } from "./ChemRichText";
 import { MoleculeSvg } from "./MoleculeSvg";
 import { evaluateMultiPart, MultiPartExerciseView } from "./MultiPartExerciseView";
+import {
+  getPhysicalWhyHook,
+} from "./PhysicalTheoryWidgets";
 import { AiChatFooterButton } from "./SupportChatWidget";
 import { TheoryBlocks } from "./TheoryBlocks";
 
@@ -389,13 +392,18 @@ export function LessonModal({
           </div>
         )}
 
-        {isPhysical && isTheory && activeRealIdx === 0 && lesson.subtitle && (
-          <div className="phys-why-banner">
-            <span className="phys-why-label">Зачем эта тема</span>
-            <div className="phys-why-text">
-              <ChemRichText text={lesson.subtitle} />
-            </div>
-          </div>
+        {isPhysical && isTheory && activeRealIdx === 0 && (
+          (() => {
+            const hook = getPhysicalWhyHook(lesson.id) || lesson.subtitle;
+            return hook ? (
+              <div className="phys-why-banner">
+                <span className="phys-why-label">Зачем эта тема</span>
+                <div className="phys-why-text">
+                  <ChemRichText text={hook} />
+                </div>
+              </div>
+            ) : null;
+          })()
         )}
 
         {activeStep.blocks && activeStep.blocks.length > 0 && (

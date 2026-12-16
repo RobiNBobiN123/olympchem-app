@@ -6,6 +6,7 @@ interface ChemRichTextProps {
   text: string;
   className?: string;
   promoteFractions?: boolean;
+  allowWrap?: boolean;
 }
 
 function renderLatex(expr: string, displayMode: boolean): string {
@@ -72,10 +73,34 @@ interface MathToken {
 const NUM_UNIT_RE =
   /(\d+(?:[.,]\d+)?)\s+(?=(?:г\/моль|кДж\/моль|Дж\/моль|моль\/л|ммоль\/л|г\/л|кг\/л|кДж\/К|Дж\/К|кДж|Дж|МПа|кПа|Па|ммоль|моль|мг|кг|мл|л|г|°C|К|с|мин|ч|мВ|В|А|нм|бар|атм|Торр|%)(?![А-ЯЁа-яёA-Za-z]))/g;
 
-function renderInlineFormatted(line: string, mathTokens: MathToken[], keyPrefix: string): ReactNode[] {
+function renderInlineFormatted(line: string, mathTokens: MathToken[], keyPrefix: string, allowWrap = false): ReactNode[] {
   const restoreMath = (segment: string, pfx: string): ReactNode[] => {
     const out: ReactNode[] = [];
     const parts = segment.split(/(__MATH_\d+__)/g);
+    const leads: Record<number, string> = {};
+    const trails: Record<number, string> = {};
+
+    for (let i = 0; i < parts.length; i++) {
+      const m = parts[i]?.match(/^__MATH_(\d+)__$/);
+      if (!m) continue;
+      const tok = mathTokens[Number(m[1])];
+      if (!tok || tok.display) continue;
+      if (i > 0 && parts[i - 1]) {
+        const lm = parts[i - 1].match(/([(\[]+)$/);
+        if (lm) {
+          leads[i] = lm[1];
+          parts[i - 1] = parts[i - 1].slice(0, parts[i - 1].length - lm[1].length);
+        }
+      }
+      if (i + 1 < parts.length && parts[i + 1]) {
+        const tm = parts[i + 1].match(/^([)\]}.,;:!?]+)/);
+        if (tm) {
+          trails[i] = tm[1];
+          parts[i + 1] = parts[i + 1].slice(tm[1].length);
+        }
+      }
+    }
+
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
       if (!p) continue;
@@ -89,23 +114,30 @@ function renderInlineFormatted(line: string, mathTokens: MathToken[], keyPrefix:
               dangerouslySetInnerHTML={{ __html: renderLatex(tok.expr, tok.display) }}
             />
           );
-          let trail = "";
-          if (!tok.display && i + 1 < parts.length && parts[i + 1]) {
-            const tm = parts[i + 1].match(/^([)\]}.,;:!?]+)/);
-            if (tm) {
-              trail = tm[1];
-              parts[i + 1] = parts[i + 1].slice(trail.length);
-            }
-          }
-          if (trail) {
+          const lead = leads[i] || "";
+          const trail = trails[i] || "";
+          if (!allowWrap && !tok.display && tok.expr.length <= 32 && (lead || trail)) {
             out.push(
               <span key={`${pfx}-m-${i}`} className="chem-nowrap-run">
+                {lead}
                 {mathEl}
                 {trail}
               </span>
             );
+          } else if (!allowWrap && !tok.display && tok.expr.length <= 32) {
+            out.push(
+              <span key={`${pfx}-m-${i}`} className="chem-nowrap-run">
+                {mathEl}
+              </span>
+            );
           } else {
-            out.push(<Fragment key={`${pfx}-m-${i}`}>{mathEl}</Fragment>);
+            out.push(
+              <Fragment key={`${pfx}-m-${i}`}>
+                {lead}
+                {mathEl}
+                {trail}
+              </Fragment>
+            );
           }
           continue;
         }
@@ -132,7 +164,12 @@ function renderInlineFormatted(line: string, mathTokens: MathToken[], keyPrefix:
   return nodes;
 }
 
-export function ChemRichText({ text, className, promoteFractions = false }: ChemRichTextProps) {
+export function ChemRichText({
+  text,
+  className,
+  promoteFractions = false,
+  allowWrap = false,
+}: ChemRichTextProps) {
   if (!text) return null;
 
   // 1. Shield $$...$$ and $...$ math expressions so inner * (like NH3*H2O) never collide with italic parsing
@@ -156,13 +193,15 @@ export function ChemRichText({ text, className, promoteFractions = false }: Chem
   // Break inline numbered runs like "...моль. 2. Найдём..." cleanly onto new lines (only after sentence punctuation)
   shielded = shielded.replace(/([.!?:;»”)])\s+(?=(?:[2-9]|\d{2})\.\s+(?:\*\*)?[А-ЯЁA-Z])/g, "$1\n");
 
+  const wrapCls = allowWrap ? "chem-allow-wrap" : "";
   const lines = shielded.split(/\n+/);
   if (lines.length === 1) {
-    return <span className={className}>{renderInlineFormatted(lines[0], mathTokens, "s0")}</span>;
+    const cls = [className, wrapCls].filter(Boolean).join(" ") || undefined;
+    return <span className={cls}>{renderInlineFormatted(lines[0], mathTokens, "s0", allowWrap)}</span>;
   }
 
   return (
-    <span className={className ? `rich-multiline ${className}` : "rich-multiline"}>
+    <span className={["rich-multiline", className, wrapCls].filter(Boolean).join(" ")}>
       {lines.map((line, lIdx) => {
         const trimmed = line.trim();
         if (!trimmed) return null;
@@ -171,13 +210,13 @@ export function ChemRichText({ text, className, promoteFractions = false }: Chem
           return (
             <span key={lIdx} className="rich-line rich-bullet">
               <span className="rich-bullet-dot" aria-hidden="true">•</span>
-              <span>{renderInlineFormatted(bulletMatch[1], mathTokens, `l${lIdx}`)}</span>
+              <span>{renderInlineFormatted(bulletMatch[1], mathTokens, `l${lIdx}`, allowWrap)}</span>
             </span>
           );
         }
         return (
           <span key={lIdx} className="rich-line">
-            {renderInlineFormatted(trimmed, mathTokens, `l${lIdx}`)}
+            {renderInlineFormatted(trimmed, mathTokens, `l${lIdx}`, allowWrap)}
           </span>
         );
       })}
