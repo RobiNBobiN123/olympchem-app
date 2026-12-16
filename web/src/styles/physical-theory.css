@@ -15,15 +15,23 @@
 }
 
 .chem-display-inline {
+  display: block;
+  width: 100%;
   max-width: 100%;
   padding: 4px 2px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 
-.chem-display-inline::-webkit-scrollbar {
-  display: none;
+.chem-display-inline .formula-inner {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.chem-display-inline .katex-display {
+  margin: 0.15em 0;
 }
 
 .theory-blocks.is-physical {
