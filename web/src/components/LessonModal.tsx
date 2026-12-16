@@ -123,6 +123,7 @@ export function LessonModal({
     activeTile?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   }, [stepIdx, testOutMode]);
 
+  const isPhysical = lesson.id.includes(":physical:");
   const activeRealIdx = testOutMode ? (testOutIndices[testOutPos] ?? 0) : stepIdx;
   const activeStep = lesson.steps[activeRealIdx];
 
@@ -388,8 +389,21 @@ export function LessonModal({
           </div>
         )}
 
+        {isPhysical && isTheory && activeRealIdx === 0 && lesson.subtitle && (
+          <div className="phys-why-banner">
+            <span className="phys-why-label">Зачем эта тема</span>
+            <div className="phys-why-text">
+              <ChemRichText text={lesson.subtitle} />
+            </div>
+          </div>
+        )}
+
         {activeStep.blocks && activeStep.blocks.length > 0 && (
-          <TheoryBlocks blocks={activeStep.blocks} />
+          <TheoryBlocks
+            blocks={activeStep.blocks}
+            variant={isPhysical ? "physical" : "default"}
+            stepKey={`${lesson.id}:${activeRealIdx}`}
+          />
         )}
 
         {activeStep.subquestions && activeStep.subquestions.length > 0 && (
@@ -607,7 +621,11 @@ export function LessonModal({
                 </button>
                 {bossSolOpen && (
                   <div className="accordion-body">
-                    <TheoryBlocks blocks={activeStep.solutionBlocks} />
+                    <TheoryBlocks
+                      blocks={activeStep.solutionBlocks}
+                      variant={isPhysical ? "physical" : "default"}
+                      stepKey={`${lesson.id}:${activeRealIdx}:sol`}
+                    />
                   </div>
                 )}
               </div>

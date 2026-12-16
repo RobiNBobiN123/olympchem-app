@@ -5,6 +5,7 @@ import "katex/contrib/mhchem";
 interface ChemRichTextProps {
   text: string;
   className?: string;
+  promoteFractions?: boolean;
 }
 
 function renderLatex(expr: string, displayMode: boolean): string {
@@ -68,28 +69,49 @@ interface MathToken {
   expr: string;
 }
 
+const NUM_UNIT_RE =
+  /(\d+(?:[.,]\d+)?)\s+(?=(?:г\/моль|кДж\/моль|Дж\/моль|моль\/л|ммоль\/л|г\/л|кг\/л|кДж\/К|Дж\/К|кДж|Дж|МПа|кПа|Па|ммоль|моль|мг|кг|мл|л|г|°C|К|с|мин|ч|мВ|В|А|нм|бар|атм|Торр|%)(?![А-ЯЁа-яёA-Za-z]))/g;
+
 function renderInlineFormatted(line: string, mathTokens: MathToken[], keyPrefix: string): ReactNode[] {
   const restoreMath = (segment: string, pfx: string): ReactNode[] => {
     const out: ReactNode[] = [];
     const parts = segment.split(/(__MATH_\d+__)/g);
-    parts.forEach((p, i) => {
-      if (!p) return;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (!p) continue;
       const m = p.match(/^__MATH_(\d+)__$/);
       if (m) {
         const tok = mathTokens[Number(m[1])];
         if (tok) {
-          out.push(
+          const mathEl = (
             <span
-              key={`${pfx}-m-${i}`}
               className={tok.display ? "chem-display-inline" : "chem-inline"}
               dangerouslySetInnerHTML={{ __html: renderLatex(tok.expr, tok.display) }}
             />
           );
-          return;
+          let trail = "";
+          if (!tok.display && i + 1 < parts.length && parts[i + 1]) {
+            const tm = parts[i + 1].match(/^([)\]}.,;:!?]+)/);
+            if (tm) {
+              trail = tm[1];
+              parts[i + 1] = parts[i + 1].slice(trail.length);
+            }
+          }
+          if (trail) {
+            out.push(
+              <span key={`${pfx}-m-${i}`} className="chem-nowrap-run">
+                {mathEl}
+                {trail}
+              </span>
+            );
+          } else {
+            out.push(<Fragment key={`${pfx}-m-${i}`}>{mathEl}</Fragment>);
+          }
+          continue;
         }
       }
       out.push(<Fragment key={`${pfx}-t-${i}`}>{p}</Fragment>);
-    });
+    }
     return out;
   };
 
@@ -110,7 +132,7 @@ function renderInlineFormatted(line: string, mathTokens: MathToken[], keyPrefix:
   return nodes;
 }
 
-export function ChemRichText({ text, className }: ChemRichTextProps) {
+export function ChemRichText({ text, className, promoteFractions = false }: ChemRichTextProps) {
   if (!text) return null;
 
   // 1. Shield $$...$$ and $...$ math expressions so inner * (like NH3*H2O) never collide with italic parsing
@@ -122,9 +144,14 @@ export function ChemRichText({ text, className }: ChemRichTextProps) {
   });
   shielded = shielded.replace(/\$(?!\$)((?:\\.|[^$\n])+?)\$/g, (_, inner: string) => {
     const idx = mathTokens.length;
-    mathTokens.push({ display: false, expr: inner });
+    const isLargeFrac =
+      promoteFractions && /\\d?frac\b/.test(inner) && (inner.includes("=") || inner.length > 42);
+    mathTokens.push({ display: isLargeFrac, expr: inner });
     return `__MATH_${idx}__`;
   });
+
+  // Glue numbers with trailing units via non-breaking space so units do not wrap onto a new line
+  shielded = shielded.replace(NUM_UNIT_RE, "$1\u00A0");
 
   // Break inline numbered runs like "...моль. 2. Найдём..." cleanly onto new lines (only after sentence punctuation)
   shielded = shielded.replace(/([.!?:;»”)])\s+(?=(?:[2-9]|\d{2})\.\s+(?:\*\*)?[А-ЯЁA-Z])/g, "$1\n");
