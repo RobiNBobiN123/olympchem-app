@@ -17,10 +17,133 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&family=Onest:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&family=Onest:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+    <style>
+      .boot-splash {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        text-align: center;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+      }
+      .boot-splash.is-dark {
+        background: #0b1120;
+        color: #f1f5f9;
+      }
+      .boot-card {
+        max-width: 320px;
+        width: 100%;
+      }
+      .boot-title {
+        font-size: 22px;
+        font-weight: 800;
+        margin: 0 0 8px;
+      }
+      .boot-status {
+        font-size: 14px;
+        line-height: 1.45;
+        opacity: 0.72;
+        margin: 0;
+      }
+      .boot-error-detail {
+        margin-top: 10px;
+        font-size: 12px;
+        opacity: 0.65;
+        word-break: break-word;
+        display: none;
+      }
+      .boot-retry-btn {
+        margin-top: 16px;
+        padding: 10px 18px;
+        border-radius: 12px;
+        border: none;
+        background: #58cc02;
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+        display: none;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot-splash" class="boot-splash">
+        <div class="boot-card">
+          <div class="boot-title">ОлимпХим</div>
+          <p id="boot-status" class="boot-status">Загрузка тренажёра…</p>
+          <p id="boot-error-detail" class="boot-error-detail"></p>
+          <button
+            id="boot-retry-btn"
+            type="button"
+            class="boot-retry-btn"
+            onclick="window.location.reload()"
+          >
+            Обновить страницу
+          </button>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem("olympchem_theme_v1");
+          var isDark =
+            mode === "dark" ||
+            (mode === "system" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var splash = document.getElementById("boot-splash");
+          if (isDark && splash) splash.className += " is-dark";
+        } catch (e) {}
+
+        function showBootFallback(msg, detail) {
+          if (window.__olympchemMounted) return;
+          var st = document.getElementById("boot-status");
+          var dt = document.getElementById("boot-error-detail");
+          var btn = document.getElementById("boot-retry-btn");
+          if (st) st.textContent = msg;
+          if (dt && detail) {
+            dt.textContent = String(detail).slice(0, 220);
+            dt.style.display = "block";
+          }
+          if (btn) btn.style.display = "inline-block";
+        }
+
+        window.addEventListener("error", function (ev) {
+          if (window.__olympchemMounted) return;
+          var msg = (ev && (ev.message || (ev.error && ev.error.message))) || "";
+          showBootFallback("Не удалось запустить приложение.", msg);
+        });
+
+        window.addEventListener("unhandledrejection", function (ev) {
+          if (window.__olympchemMounted) return;
+          var reason = ev && ev.reason;
+          var msg = (reason && reason.message) || reason || "";
+          showBootFallback("Ошибка при загрузке ресурсов.", msg);
+        });
+
+        window.setTimeout(function () {
+          showBootFallback(
+            "Загрузка занимает слишком много времени. Проверьте интернет и попробуйте обновить страницу.",
+            ""
+          );
+        }, 18000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

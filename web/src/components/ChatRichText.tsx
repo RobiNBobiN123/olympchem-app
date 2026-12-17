@@ -1,4 +1,5 @@
-import { Molecule } from "openchemlib";
+import { useEffect, useMemo, useState } from "react";
+import { getCachedOpenChemLib, loadOpenChemLib, } from "../utils/openChemLibLoader";
 import { ChemRichText } from "./ChemRichText";
 import { MoleculeSvg } from "./MoleculeSvg";
 
@@ -10,11 +11,15 @@ export type ChatSegment =
   | { kind: "text"; text: string }
   | { kind: "smiles"; smiles: string; label?: string; raw: string };
 
-function isValidSmiles(smiles: string): boolean {
+function isValidSmiles(
+  smiles: string,
+  ocl: ReturnType<typeof getCachedOpenChemLib>
+): boolean {
   const s = smiles.trim();
   if (!s) return false;
+  if (!ocl) return true;
   try {
-    return Molecule.fromSmiles(s).getAllAtoms() > 0;
+    return ocl.Molecule.fromSmiles(s).getAllAtoms() > 0;
   } catch {
     return false;
   }
@@ -114,8 +119,26 @@ export function splitSmilesSegments(input: string): ChatSegment[] {
 }
 
 export function ChatRichText({ text }: ChatRichTextProps) {
+  const [ocl, setOcl] = useState(() => getCachedOpenChemLib());
+  const segments = useMemo(() => (text ? splitSmilesSegments(text) : []), [text]);
+  const hasSmiles = segments.some((s) => s.kind === "smiles");
+
+  useEffect(() => {
+    if (ocl || !hasSmiles) return;
+    let cancelled = false;
+    loadOpenChemLib()
+      .then((mod) => {
+        if (!cancelled) setOcl(mod);
+      })
+      .catch(() => {
+        // ignore transient network errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ocl, hasSmiles]);
+
   if (!text) return null;
-  const segments = splitSmilesSegments(text);
 
   // Group adjacent valid SMILES blocks together into a neat .chat-mol-grid
   const nodes: React.ReactNode[] = [];
@@ -144,7 +167,7 @@ export function ChatRichText({ text }: ChatRichTextProps) {
 
   segments.forEach((seg, idx) => {
     if (seg.kind === "smiles") {
-      if (isValidSmiles(seg.smiles)) {
+      if (isValidSmiles(seg.smiles, ocl)) {
         molBatch.push({ smiles: seg.smiles, label: seg.label });
         return;
       }

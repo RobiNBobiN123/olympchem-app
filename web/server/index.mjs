@@ -63,6 +63,26 @@ const MIME_TYPES = {
 
 const COMPRESSIBLE_EXTS = new Set([".html", ".js", ".mjs", ".css", ".json", ".webmanifest", ".svg"]);
 const FORBIDDEN_PREFIXES = ["/server_data", "/data_store", "/data/real_problems.json", "/real_media"];
+const MAX_STATIC_CACHE_ENTRIES = 64;
+const staticCache = new Map();
+
+function getCachedStaticAsset(targetFile, ext) {
+  const stat = fs.statSync(targetFile);
+  const key = `${targetFile}:${stat.mtimeMs}:${stat.size}`;
+  const cached = staticCache.get(key);
+  if (cached) return cached;
+
+  const raw = fs.readFileSync(targetFile);
+  const gz = COMPRESSIBLE_EXTS.has(ext) && raw.length > 1024 ? zlib.gzipSync(raw) : null;
+  const entry = { raw, gz };
+
+  if (staticCache.size >= MAX_STATIC_CACHE_ENTRIES) {
+    const oldestKey = staticCache.keys().next().value;
+    if (oldestKey !== undefined) staticCache.delete(oldestKey);
+  }
+  staticCache.set(key, entry);
+  return entry;
+}
 
 const apiMiddleware = createApiMiddleware();
 
@@ -122,6 +142,10 @@ function serveStatic(req, res) {
   const ext = path.extname(targetFile).toLowerCase();
   const mime = MIME_TYPES[ext] || "application/octet-stream";
   const isImmutableAsset = reqPath.startsWith("/assets/");
+  const entry = getCachedStaticAsset(targetFile, ext);
+  const acceptEnc = String(req.headers["accept-encoding"] || "");
+  const useGzip = entry.gz !== null && acceptEnc.includes("gzip");
+  const payload = useGzip ? entry.gz : entry.raw;
 
   res.statusCode = 200;
   res.setHeader("Content-Type", mime);
@@ -130,21 +154,18 @@ function serveStatic(req, res) {
     "Cache-Control",
     isImmutableAsset ? "public, max-age=31536000, immutable" : "no-cache"
   );
+  if (useGzip) {
+    res.setHeader("Content-Encoding", "gzip");
+    res.setHeader("Vary", "Accept-Encoding");
+  }
+  res.setHeader("Content-Length", String(payload.length));
 
   if (method === "HEAD") {
     res.end();
     return;
   }
 
-  const buf = fs.readFileSync(targetFile);
-  const acceptEnc = String(req.headers["accept-encoding"] || "");
-  if (COMPRESSIBLE_EXTS.has(ext) && buf.length > 1024 && acceptEnc.includes("gzip")) {
-    res.setHeader("Content-Encoding", "gzip");
-    res.setHeader("Vary", "Accept-Encoding");
-    res.end(zlib.gzipSync(buf));
-    return;
-  }
-  res.end(buf);
+  res.end(payload);
 }
 
 const server = http.createServer((req, res) => {

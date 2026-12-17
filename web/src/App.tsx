@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Library, LogOut, RefreshCw, Route, Shield, User, X } from "lucide-react";
 import { resolveSessionAccess } from "./access";
 import {
@@ -13,16 +13,25 @@ import {
   sendPresencePing,
   verifySessionKey,
 } from "./api";
-import { AdminPanel } from "./components/AdminPanel";
 import { AppUpdateBanner } from "./components/AppUpdateBanner";
 import { AuthGate } from "./components/AuthGate";
-import { LessonModal } from "./components/LessonModal";
-import { ProblemBank } from "./components/ProblemBank";
 import { ProgressView } from "./components/ProgressView";
 import { SectionHeader } from "./components/SectionHeader";
-import { SupportChatWidget } from "./components/SupportChatWidget";
 import { TrackSheet } from "./components/TrackSheet";
 import { WindingPath } from "./components/WindingPath";
+
+const AdminPanel = lazy(() =>
+  import("./components/AdminPanel").then((m) => ({ default: m.AdminPanel }))
+);
+const LessonModal = lazy(() =>
+  import("./components/LessonModal").then((m) => ({ default: m.LessonModal }))
+);
+const ProblemBank = lazy(() =>
+  import("./components/ProblemBank").then((m) => ({ default: m.ProblemBank }))
+);
+const SupportChatWidget = lazy(() =>
+  import("./components/SupportChatWidget").then((m) => ({ default: m.SupportChatWidget }))
+);
 import {
   loadProgressState,
   loadSession,
@@ -763,21 +772,29 @@ export function App() {
           )}
 
           {activeTab === "bank" && (
-            <ProblemBank
-              accessKey={session.code}
-              problems={catalog.problemBank ?? []}
-              solvedIds={state.solvedBankIds ?? []}
-              solvedRealIds={state.solvedRealIds ?? []}
-              totalRealFallback={catalog.realProblemsCount || catalog.totalValidProblems || 773}
-              loadingQuickId={loadingQuickId}
-              access={userAccess}
-              onOpenProblem={(pb) => void handleOpenBankProblem(pb)}
-              onToggleRealSolved={handleToggleRealSolved}
-              onActivityChange={setBankActivityLabel}
-              onOpenChat={() => setChatOpen(true)}
-              chatUnreadCount={unreadUserChats}
-              onDeviceRevoked={handleLogout}
-            />
+            <Suspense
+              fallback={
+                <div className="tab-content-pad">
+                  <div className="editor-empty">Загрузка банка задач…</div>
+                </div>
+              }
+            >
+              <ProblemBank
+                accessKey={session.code}
+                problems={catalog.problemBank ?? []}
+                solvedIds={state.solvedBankIds ?? []}
+                solvedRealIds={state.solvedRealIds ?? []}
+                totalRealFallback={catalog.realProblemsCount || catalog.totalValidProblems || 773}
+                loadingQuickId={loadingQuickId}
+                access={userAccess}
+                onOpenProblem={(pb) => void handleOpenBankProblem(pb)}
+                onToggleRealSolved={handleToggleRealSolved}
+                onActivityChange={setBankActivityLabel}
+                onOpenChat={() => setChatOpen(true)}
+                chatUnreadCount={unreadUserChats}
+                onDeviceRevoked={handleLogout}
+              />
+            </Suspense>
           )}
 
           {activeTab === "progress" && (
@@ -792,20 +809,28 @@ export function App() {
 
           {activeTab === "admin" && isAdmin && (
             adminCurriculum ? (
-              <AdminPanel
-                session={session}
-                curriculum={adminCurriculum}
-                serverMode={serverMode}
-                hasUnsavedChanges={hasUnsavedChanges}
-                saving={savingCourse}
-                saveError={saveError}
-                lastSavedAt={lastSavedAt}
-                unreadAdminChats={unreadAdminChats}
-                onUnreadAdminChatsChange={setUnreadAdminChats}
-                onUpdateCurriculum={handleUpdateCurriculum}
-                onSaveCourse={handleSaveCourse}
-                onPreviewLesson={(les) => setPreviewLesson(les)}
-              />
+              <Suspense
+                fallback={
+                  <div className="tab-content-pad">
+                    <div className="editor-empty">Загрузка админ-студии…</div>
+                  </div>
+                }
+              >
+                <AdminPanel
+                  session={session}
+                  curriculum={adminCurriculum}
+                  serverMode={serverMode}
+                  hasUnsavedChanges={hasUnsavedChanges}
+                  saving={savingCourse}
+                  saveError={saveError}
+                  lastSavedAt={lastSavedAt}
+                  unreadAdminChats={unreadAdminChats}
+                  onUnreadAdminChatsChange={setUnreadAdminChats}
+                  onUpdateCurriculum={handleUpdateCurriculum}
+                  onSaveCourse={handleSaveCourse}
+                  onPreviewLesson={(les) => setPreviewLesson(les)}
+                />
+              </Suspense>
             ) : (
               <div className="tab-content-pad">
                 <div className="ed-card" style={{ textAlign: "center" }}>
@@ -887,21 +912,29 @@ export function App() {
         )}
 
         {modalLesson && (
-          <LessonModal
-            lesson={modalLesson}
-            initialCompletedSteps={modalCompletedSteps}
-            previewMode={Boolean(previewLesson)}
-            onCompleteStep={handleCompleteStep}
-            onCompleteAllSteps={handleCompleteAllSteps}
-            onStepChange={setActiveStepInfo}
-            onOpenChat={() => setChatOpen(true)}
-            chatUnreadCount={unreadUserChats}
-            onClose={() => {
-              setPreviewLesson(null);
-              setActiveBankProblem(null);
-              setActiveLesson(null);
-            }}
-          />
+          <Suspense
+            fallback={
+              <div className="content-loading-overlay" role="status">
+                <div className="content-loading-pill">Загрузка модуля…</div>
+              </div>
+            }
+          >
+            <LessonModal
+              lesson={modalLesson}
+              initialCompletedSteps={modalCompletedSteps}
+              previewMode={Boolean(previewLesson)}
+              onCompleteStep={handleCompleteStep}
+              onCompleteAllSteps={handleCompleteAllSteps}
+              onStepChange={setActiveStepInfo}
+              onOpenChat={() => setChatOpen(true)}
+              chatUnreadCount={unreadUserChats}
+              onClose={() => {
+                setPreviewLesson(null);
+                setActiveBankProblem(null);
+                setActiveLesson(null);
+              }}
+            />
+          </Suspense>
         )}
 
         {sheetOpen && (
@@ -918,17 +951,19 @@ export function App() {
         )}
 
         {canUseChat && (
-          <SupportChatWidget
-            session={session}
-            contextLabel={currentActivity}
-            contextMeta={chatContextMeta}
-            unreadCount={unreadUserChats}
-            insideModal={isModalOpen}
-            open={chatOpen}
-            hideFab={true}
-            onOpenChange={setChatOpen}
-            onUnreadChange={setUnreadUserChats}
-          />
+          <Suspense fallback={null}>
+            <SupportChatWidget
+              session={session}
+              contextLabel={currentActivity}
+              contextMeta={chatContextMeta}
+              unreadCount={unreadUserChats}
+              insideModal={isModalOpen}
+              open={chatOpen}
+              hideFab={true}
+              onOpenChange={setChatOpen}
+              onUnreadChange={setUnreadUserChats}
+            />
+          </Suspense>
         )}
 
         <AppUpdateBanner />

@@ -274,18 +274,18 @@ export function latexFormulaToSimple(latex: string): string {
   // Precipitate & gas arrows
   s = s.replace(/\\downarrow/g, "↓");
   s = s.replace(/\\uparrow/g, "↑");
-  s = s.replace(/(?<=[A-Za-z0-9)\]}])\s+v(?=$|[\s+,;.)])/g, "↓");
-  s = s.replace(/(?<=[A-Za-z0-9)\]}])\s+\^(?=$|[\s+,;.)])/g, "↑");
+  s = s.replace(/([A-Za-z0-9)\]}])\s+v(?=$|[\s+,;.)])/g, "$1↓");
+  s = s.replace(/([A-Za-z0-9)\]}])\s+\^(?=$|[\s+,;.)])/g, "$1↑");
 
   // Hydrate dots
-  s = s.replace(/(?<=[A-Za-z0-9)\]}])\s*(?:\\cdot|\*)\s*(?=[0-9A-Za-z([\\])/g, "·");
+  s = s.replace(/([A-Za-z0-9)\]}])\s*(?:\\cdot|\*)\s*(?=[0-9A-Za-z([\\])/g, "$1·");
   s = s.replace(/\\cdot/g, "·");
 
   // Charges: ^{2+} -> ^2+, ^{-} -> ^-
   s = s.replace(/\^\{(\d*[+-])\}/g, "^$1");
 
   // Pure numeric braced subscripts after atoms/brackets: Fe_{3}O_{4} -> Fe3O4
-  s = s.replace(/(?<=[A-Za-z)\]])_\{(\d+)\}/g, "$1");
+  s = s.replace(/([A-Za-z)\]])_\{(\d+)\}/g, "$1$2");
 
   // Clean spacing
   s = s.replace(/\s+([↓↑])/g, "$1");
@@ -306,7 +306,7 @@ function normalizeUnicodeScriptsAndCharges(raw: string): string {
   });
 
   // 3. Unbraced ASCII caret charges: ^2+ -> ^{2+}, ^- -> ^{-}
-  s = s.replace(/(?<!\s)\^(\d*[+-])(?![}])/g, "^{$1}");
+  s = s.replace(/(^|\S)\^(\d*[+-])(?![}])/g, "$1^{$2}");
 
   // 4. Complex bracket charges without caret: [Cu(NH3)4]2+ -> [Cu(NH3)4]^{2+}
   s = s.replace(/(\])([2-9][+-])(?=$|[\s+,;.)↓↑])/g, "$1^{$2}");
@@ -581,10 +581,10 @@ function analyzeChemToken(rawToken: string, allowLeadingCoef: boolean): FormulaA
       s = s.slice(0, -caretMatch[0].length);
     } else {
       // 3) Direct bracket + digit + sign: [Cu(NH3)4]2+
-      const brChargeMatch = s.match(/(?<=\])[2-9][+-]$/);
+      const brChargeMatch = s.match(/\]([2-9][+-])$/);
       if (brChargeMatch) {
         hasCharge = true;
-        s = s.slice(0, -brChargeMatch[0].length);
+        s = s.slice(0, -brChargeMatch[1].length);
       } else {
         // 4) Direct monatomic positive charge: Fe2+, Fe3+, Cu2+, Cr3+
         const monoPosMatch = s.match(/^(\d*)([A-Z][a-z]?)([2-7]\+)$/);
@@ -695,19 +695,48 @@ function isChemicalEquationSide(side: string): { valid: boolean; hasStrong: bool
   return { valid: true, hasStrong };
 }
 
+// Safari < 16.4 lacks regex lookbehind (?<!...), so we check the preceding character manually.
+const CHEM_PREV_FORBIDDEN_RE = /[A-Za-zА-Яа-яЁё0-9_\\]/;
+
+function replaceWithPrevBoundary(
+  input: string,
+  pattern: RegExp,
+  replacer: (match: RegExpExecArray, src: string) => string
+): string {
+  const re = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
+  let out = "";
+  let cursor = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(input)) !== null) {
+    if (m[0].length === 0) {
+      re.lastIndex = m.index + 1;
+      continue;
+    }
+    const prevChar = m.index > 0 ? input[m.index - 1] : "";
+    if (prevChar && CHEM_PREV_FORBIDDEN_RE.test(prevChar)) {
+      out += input.slice(cursor, m.index + 1);
+      cursor = m.index + 1;
+      re.lastIndex = m.index + 1;
+      continue;
+    }
+    out += input.slice(cursor, m.index);
+    out += replacer(m, input);
+    cursor = m.index + m[0].length;
+  }
+  out += input.slice(cursor);
+  return out;
+}
+
 // Candidate token in plain text (starts with Uppercase, [, or (, never ends its core on '(' or '[')
 const CHEM_CORE_PART =
   "[A-Z[(](?:[A-Za-z0-9₀-₉()[\\]·*^⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹+-]*[A-Za-z0-9₀-₉)\\]⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹+-])?(?:\\((?:ж|г|тв|т|р-р|aq|s|l|g)\\))?[↓↑]?";
 
-const CHEM_CANDIDATE_RE = new RegExp(
-  `(?<![A-Za-zА-Яа-яЁё0-9_\\\\])(?:${CHEM_CORE_PART})`,
-  "g"
-);
+const CHEM_CANDIDATE_RE = new RegExp(`(?:${CHEM_CORE_PART})`, "g");
 
 // Inline equation segment around a Unicode reaction arrow
 const EQ_PARTICIPANT = `[0-9]*${CHEM_CORE_PART}`;
 const INLINE_EQ_RE = new RegExp(
-  `(?<![A-Za-zА-Яа-яЁё0-9_\\\\])(${EQ_PARTICIPANT}(?:\\s+\\+\\s+${EQ_PARTICIPANT})*)\\s*((?:→|⇄|⇌|↔)(?:\\[[^\\]]*\\]){0,2})\\s*(${EQ_PARTICIPANT}(?:\\s+\\+\\s+${EQ_PARTICIPANT})*)`,
+  `(${EQ_PARTICIPANT}(?:\\s+\\+\\s+${EQ_PARTICIPANT})*)\\s*((?:→|⇄|⇌|↔)(?:\\[[^\\]]*\\]){0,2})\\s*(${EQ_PARTICIPANT}(?:\\s+\\+\\s+${EQ_PARTICIPANT})*)`,
   "g"
 );
 
@@ -731,25 +760,25 @@ export function friendlyTextToRich(text: string): string {
   work = work.replace(/\$(?!\$)(?:\\.|[^$\n])+?\$/g, (m) => shield(m));
 
   // 2. Wrap inline chemical equations (e.g. CuSO4 + 2NaOH → Cu(OH)2↓ + Na2SO4)
-  work = work.replace(
-    INLINE_EQ_RE,
-    (full, lhs: string, arrow: string, rhs: string, offset: number, src: string) => {
-      const afterChar = src[offset + full.length] ?? "";
-      // Do not match if immediately glued to a letter (e.g. Russian word)
-      if (afterChar && /[A-Za-zА-Яа-яЁё]/.test(afterChar)) {
-        return full;
-      }
-      const leftCheck = isChemicalEquationSide(lhs);
-      const rightCheck = isChemicalEquationSide(rhs);
-      if (leftCheck.valid && rightCheck.valid && (leftCheck.hasStrong || rightCheck.hasStrong)) {
-        return shield(`$${simpleFormulaToLatex(`${lhs} ${arrow} ${rhs}`)}$`);
-      }
+  work = replaceWithPrevBoundary(work, INLINE_EQ_RE, (m, src) => {
+    const [full, lhs, arrow, rhs] = m;
+    const afterChar = src[m.index + full.length] ?? "";
+    // Do not match if immediately glued to a letter (e.g. Russian word)
+    if (afterChar && /[A-Za-zА-Яа-яЁё]/.test(afterChar)) {
       return full;
     }
-  );
+    const leftCheck = isChemicalEquationSide(lhs);
+    const rightCheck = isChemicalEquationSide(rhs);
+    if (leftCheck.valid && rightCheck.valid && (leftCheck.hasStrong || rightCheck.hasStrong)) {
+      return shield(`$${simpleFormulaToLatex(`${lhs} ${arrow} ${rhs}`)}$`);
+    }
+    return full;
+  });
 
   // 3. Wrap standalone chemical formulas, ions, complexes, and hydrates
-  work = work.replace(CHEM_CANDIDATE_RE, (match, offset: number, src: string) => {
+  work = replaceWithPrevBoundary(work, CHEM_CANDIDATE_RE, (m, src) => {
+    const match = m[0];
+    const offset = m.index;
     let lead = "";
     let trail = "";
     let core = match;

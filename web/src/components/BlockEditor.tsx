@@ -6,8 +6,8 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { Molecule } from "openchemlib";
 import { MoleculeSpec, SchemeParticipant, TheoryBlock } from "../types";
+import { getCachedOpenChemLib, loadOpenChemLib } from "../utils/openChemLibLoader";
 import {
   friendlyTextToRich,
   isPureChemLatex,
@@ -215,8 +215,10 @@ const SMILES_PRESETS: MoleculeSpec[] = [
 function isValidSmiles(smiles: string): boolean {
   const s = smiles.trim();
   if (!s) return false;
+  const ocl = getCachedOpenChemLib();
+  if (!ocl) return true;
   try {
-    return Molecule.fromSmiles(s).getAllAtoms() > 0;
+    return ocl.Molecule.fromSmiles(s).getAllAtoms() > 0;
   } catch {
     return false;
   }
@@ -271,7 +273,23 @@ export function BlockEditor({
 }: BlockEditorProps) {
   const [insertSlot, setInsertSlot] = useState<number | null>(null);
   const [localSimpleMode, setLocalSimpleMode] = useState(true);
+  const [, setOclReady] = useState(() => Boolean(getCachedOpenChemLib()));
   const isSimple = simpleMode ?? localSimpleMode;
+
+  useEffect(() => {
+    if (getCachedOpenChemLib()) return;
+    let cancelled = false;
+    loadOpenChemLib()
+      .then(() => {
+        if (!cancelled) setOclReady(true);
+      })
+      .catch(() => {
+        // ignore transient network errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const updateBlock = (idx: number, nextBlock: TheoryBlock) => {
     const next = [...blocks];

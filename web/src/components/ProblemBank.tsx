@@ -2,14 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpDown,
   BookOpen,
+  Check,
   CheckCircle2,
-  Filter,
   GitBranch,
   Image as ImageIcon,
   Layers,
   Lock,
-  RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trophy,
   X,
@@ -97,12 +97,47 @@ const TIER_ORDER: Record<RealOlympiadKey, number> = {
   vsosh_ze: 3,
 };
 
+const QUICK_SORT_OPTIONS: { id: QuickSortId; label: string; short: string }[] = [
+  { id: "default", label: "По порядку программы", short: "Сортировка" },
+  { id: "diff_asc", label: "Сначала проще (1★ → 5★)", short: "Сложность ↑" },
+  { id: "diff_desc", label: "Сначала сложнее (5★ → 1★)", short: "Сложность ↓" },
+  { id: "kind", label: "Формат: 2D-цепочки → Тесты", short: "По формату" },
+  { id: "unsolved_first", label: "Сначала нерешённые", short: "Нерешённые" },
+];
+
+const REAL_SORT_OPTIONS: { id: RealSortId; label: string; short: string }[] = [
+  { id: "year_desc", label: "Сначала свежие (2026 → 2018)", short: "Сортировка" },
+  { id: "year_asc", label: "Сначала ранние (2018 → 2026)", short: "Ранние годы" },
+  { id: "diff_asc", label: "Сначала проще (1★ → 5★)", short: "Сложность ↑" },
+  { id: "diff_desc", label: "Сначала сложнее (5★ → 1★)", short: "Сложность ↓" },
+  { id: "tier_asc", label: "Уровень: РЭ → Всесиб/МОШ → ЗЭ", short: "По уровню" },
+  { id: "short_first", label: "Короткие условия сначала", short: "Короткие" },
+  { id: "unsolved_first", label: "Сначала нерешённые", short: "Нерешённые" },
+];
+
+function sectionAccentClass(sec: string): string {
+  if (sec === "organic" || sec === "organic_chains" || sec === "vsosh_ze") return "is-orange";
+  if (sec === "physical" || sec === "vsosh_re") return "is-blue";
+  if (sec === "inorganic" || sec === "mosh_ze") return "is-green";
+  if (sec === "analytical" || sec === "vsesib_ze") return "is-teal";
+  return "is-indigo";
+}
+
 function exerciseBadge(kind?: BankProblem["exerciseKind"]): { label: string; kind: string } {
   if (kind === "organic_chain") return { label: "2D-цепочка", kind: "chain" };
   if (kind === "inorganic_chain") return { label: "Цепочка Химэл", kind: "chain" };
   if (kind === "multi_part") return { label: "Многопунктовая", kind: "multi" };
   if (kind === "numeric") return { label: "Расчёт", kind: "num" };
   return { label: "Тест", kind: "test" };
+}
+
+function pluralizeStages(n: number): string {
+  const mod100 = n % 100;
+  const mod10 = n % 10;
+  if (mod100 >= 11 && mod100 <= 14) return `${n} стадий`;
+  if (mod10 === 1) return `${n} стадия`;
+  if (mod10 >= 2 && mod10 <= 4) return `${n} стадии`;
+  return `${n} стадий`;
 }
 
 export function ProblemBank({
@@ -163,6 +198,20 @@ export function ProblemBank({
   const [realSort, setRealSort] = useState<RealSortId>("year_desc");
   const [visibleCount, setVisibleCount] = useState(30);
   const [selectedRealId, setSelectedRealId] = useState<number | null>(null);
+  const [openSheet, setOpenSheet] = useState<null | "filters" | "sort">(null);
+
+  useEffect(() => {
+    setOpenSheet(null);
+  }, [mode]);
+
+  useEffect(() => {
+    if (!openSheet) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenSheet(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openSheet]);
 
   const solvedSet = useMemo(() => new Set(solvedIds), [solvedIds]);
   const solvedRealSet = useMemo(() => new Set(solvedRealIds), [solvedRealIds]);
@@ -466,14 +515,18 @@ export function ProblemBank({
     statusFilter !== "all" ||
     quickSort !== "default";
 
-  const resetQuickFilters = () => {
-    setSection("all");
+  const resetQuickDrawerFilters = () => {
     setChainLevel("all");
     setChainLength("all");
     setGroup("all");
     setGrade("all");
     setDiffBand("all");
     setStatusFilter("all");
+  };
+
+  const resetQuickFilters = () => {
+    setSection("all");
+    resetQuickDrawerFilters();
     setQuickSort("default");
   };
 
@@ -489,8 +542,7 @@ export function ProblemBank({
     realStatus !== "all" ||
     onlyWithSolution;
 
-  const resetRealFilters = () => {
-    setRealSearch("");
+  const resetRealDrawerFilters = () => {
     setRealOlympiad("all");
     setRealSection("all");
     setRealGroup("all");
@@ -501,6 +553,100 @@ export function ProblemBank({
     setRealStatus("all");
     setOnlyWithSolution(false);
   };
+
+  const resetRealFilters = () => {
+    setRealSearch("");
+    resetRealDrawerFilters();
+  };
+
+  const quickActiveChips = useMemo(() => {
+    const chips: { key: string; label: string; clear: () => void }[] = [];
+    if (section === "organic_chains" && chainLevel !== "all") {
+      const lbl = CHAIN_LEVEL_CHIPS.find((c) => c.id === chainLevel)?.label ?? chainLevel;
+      chips.push({ key: "q-clv", label: lbl, clear: () => setChainLevel("all") });
+    }
+    if (section === "organic_chains" && chainLength !== "all") {
+      chips.push({
+        key: "q-cln",
+        label: chainLength === "4_5" ? "4–5 стадий" : "6–7 стадий",
+        clear: () => setChainLength("all"),
+      });
+    }
+    if (section === "inorganic" && group !== "all") {
+      chips.push({ key: "q-grp", label: getGroupLabel(group) ?? group, clear: () => setGroup("all") });
+    }
+    if ((section === "physical" || section === "organic") && grade !== "all") {
+      chips.push({ key: "q-gr", label: `${grade} кл`, clear: () => setGrade("all") });
+    }
+    if (statusFilter !== "all") {
+      chips.push({
+        key: "q-st",
+        label: statusFilter === "todo" ? "Новые" : "Решённые",
+        clear: () => setStatusFilter("all"),
+      });
+    }
+    if (diffBand !== "all") {
+      chips.push({
+        key: "q-df",
+        label: diffBand === "easy" ? "1–2★" : diffBand === "mid" ? "3★" : "4–5★",
+        clear: () => setDiffBand("all"),
+      });
+    }
+    return chips;
+  }, [section, chainLevel, chainLength, group, grade, statusFilter, diffBand]);
+
+  const realActiveChips = useMemo(() => {
+    const chips: { key: string; label: string; clear: () => void }[] = [];
+    if (realOlympiad !== "all") {
+      chips.push({ key: "r-oly", label: getOlympiadLabel(realOlympiad), clear: () => setRealOlympiad("all") });
+    }
+    if (realSection !== "all") {
+      chips.push({
+        key: "r-sec",
+        label: getSectionLabel(realSection),
+        clear: () => {
+          setRealSection("all");
+          setRealGroup("all");
+        },
+      });
+    }
+    if (realSection === "inorganic" && realGroup !== "all") {
+      chips.push({ key: "r-grp", label: getGroupLabel(realGroup) ?? realGroup, clear: () => setRealGroup("all") });
+    }
+    if (realGrade !== "all") {
+      chips.push({ key: "r-gr", label: `${realGrade} кл`, clear: () => setRealGrade("all") });
+    }
+    if (realTour !== "all") {
+      chips.push({ key: "r-tr", label: getTourLabel(realTour), clear: () => setRealTour("all") });
+    }
+    if (realYear !== "all") {
+      chips.push({ key: "r-yr", label: `${realYear} г.`, clear: () => setRealYear("all") });
+    }
+    if (realStatus !== "all") {
+      chips.push({
+        key: "r-st",
+        label: realStatus === "todo" ? "Новые" : "Решённые",
+        clear: () => setRealStatus("all"),
+      });
+    }
+    if (onlyWithSolution) {
+      chips.push({ key: "r-sol", label: "С разбором", clear: () => setOnlyWithSolution(false) });
+    }
+    if (realDiff !== "all") {
+      chips.push({
+        key: "r-df",
+        label: realDiff === "easy" ? "1–2★" : realDiff === "mid" ? "3★" : "4–5★",
+        clear: () => setRealDiff("all"),
+      });
+    }
+    return chips;
+  }, [realOlympiad, realSection, realGroup, realGrade, realTour, realYear, realStatus, onlyWithSolution, realDiff]);
+
+  const activeChips = mode === "quick" ? quickActiveChips : realActiveChips;
+  const quickSortMeta = QUICK_SORT_OPTIONS.find((s) => s.id === quickSort) ?? QUICK_SORT_OPTIONS[0];
+  const realSortMeta = REAL_SORT_OPTIONS.find((s) => s.id === realSort) ?? REAL_SORT_OPTIONS[0];
+  const currentSortShort = mode === "quick" ? quickSortMeta.short : realSortMeta.short;
+  const isCustomSort = mode === "quick" ? quickSort !== "default" : realSort !== "year_desc";
 
   const selectedRealIdx = useMemo(() => {
     if (selectedRealId === null) return -1;
@@ -515,25 +661,22 @@ export function ProblemBank({
   return (
     <div className="tab-content-pad problem-bank" data-testid="problem-bank-view">
       <div className="bank-head-row">
-        <div>
-          <h1 className="lesson-h1" style={{ marginBottom: 4 }}>
-            Банк задач
-          </h1>
-          <p className="bank-sub">
-            {!access.bankQuick && !access.bankReal ? (
-              <>Доступ к задачам банка не включён в текущий тариф</>
-            ) : mode === "quick" ? (
-              <>
-                ⚡ Быстрые · Решено: <strong>{solvedQuickCount}</strong> из{" "}
-                {accessibleQuickProblems.length}
-              </>
-            ) : (
-              <>
-                🏛 Реальные олимпиады · Решено: <strong>{solvedRealCount}</strong> из {realTotal}
-              </>
-            )}
-          </p>
-        </div>
+        <h1 className="lesson-h1" style={{ marginBottom: 0 }}>
+          Банк задач
+        </h1>
+        <span className="bank-sub">
+          {!access.bankQuick && !access.bankReal ? (
+            <>Доступ ограничен</>
+          ) : mode === "quick" ? (
+            <>
+              Решено: <strong>{solvedQuickCount}</strong> из {accessibleQuickProblems.length}
+            </>
+          ) : (
+            <>
+              Решено: <strong>{solvedRealCount}</strong> из {realTotal}
+            </>
+          )}
+        </span>
       </div>
 
       {/* Mode Switcher: Quick vs Real */}
@@ -573,14 +716,13 @@ export function ProblemBank({
         <div className="info-block locked-empty-card" data-testid="bank-locked-notice">
           <Lock size={26} />
           <p className="prob-summary" style={{ marginBottom: 0 }}>
-            В текущем тарифе ключа задачи «Банка» отключены. Используйте учебный путь или обновите
+            В текущем тарифе задачи «Банка» отключены. Используйте учебный путь или обновите
             тариф у администратора.
           </p>
         </div>
       ) : mode === "quick" ? (
         <>
-          {/* Quick Section filter */}
-          <div className="filter-strip" role="tablist" aria-label="Раздел быстрых задач">
+          <div className="bank-section-tabs" role="tablist" aria-label="Раздел быстрых задач">
             {SECTION_CHIPS_QUICK.map((ch) => (
               <button
                 key={ch.id}
@@ -588,7 +730,7 @@ export function ProblemBank({
                 role="tab"
                 aria-selected={section === ch.id}
                 data-testid={`bank-sec-${ch.id}`}
-                className={`filter-pill ${section === ch.id ? "is-active" : ""}`}
+                className={`bank-sec-tab ${section === ch.id ? "is-active" : ""}`}
                 onClick={() => {
                   setSection(ch.id);
                   setChainLevel("all");
@@ -602,166 +744,54 @@ export function ProblemBank({
             ))}
           </div>
 
-          {section === "organic_chains" && (
-            <div className="bank-subfilter-box" data-testid="bank-organic-chains-filters">
-              <div className="bank-subfilter-title">
-                <GitBranch size={13} />
-                <span>Уровень и длина органической цепочки:</span>
-              </div>
-              <div className="bank-chips-wrap" style={{ marginBottom: 8 }}>
-                {CHAIN_LEVEL_CHIPS.map((lv) => (
-                  <button
-                    key={lv.id}
-                    type="button"
-                    data-testid={`bank-chain-lvl-${lv.id}`}
-                    className={`mini-chip-btn ${chainLevel === lv.id ? "is-selected" : ""}`}
-                    onClick={() => setChainLevel(lv.id)}
-                  >
-                    {lv.label}
-                  </button>
-                ))}
-              </div>
-              <div className="bank-chips-wrap">
-                {(
-                  [
-                    { id: "all", label: "Любая длина" },
-                    { id: "4_5", label: "4–5 стадий" },
-                    { id: "6_7", label: "6–7 стадий" },
-                  ] as const
-                ).map((ln) => (
-                  <button
-                    key={ln.id}
-                    type="button"
-                    data-testid={`bank-chain-len-${ln.id}`}
-                    className={`mini-chip-btn ${chainLength === ln.id ? "is-selected" : ""}`}
-                    onClick={() => setChainLength(ln.id)}
-                  >
-                    {ln.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {section === "inorganic" && (
-            <div className="bank-subfilter-box" data-testid="bank-inorganic-groups">
-              <div className="bank-subfilter-title">
-                <Filter size={13} />
-                <span>Группы элементов (Химэл):</span>
-              </div>
-              <div className="bank-chips-wrap">
-                {INORGANIC_GROUPS.map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    data-testid={`bank-grp-${g.id}`}
-                    className={`mini-chip-btn ${group === g.id ? "is-selected" : ""}`}
-                    onClick={() => setGroup(g.id)}
-                  >
-                    {g.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {(section === "physical" || section === "organic") && (
-            <div className="bank-subfilter-box" data-testid="bank-grade-filter">
-              <div className="grade-filter-bar">
-                {(section === "organic"
-                  ? (["all", "10", "11"] as GradeLevel[])
-                  : (["all", "9", "10", "11"] as GradeLevel[])
-                ).map((gl) => (
-                  <button
-                    key={gl}
-                    type="button"
-                    className={`grade-pill ${grade === gl ? "is-active" : ""}`}
-                    onClick={() => setGrade(gl)}
-                  >
-                    {gl === "all" ? "Все классы" : `${gl} кл`}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="bank-meta-filters">
-            <div className="bank-mini-group">
-              {(
-                [
-                  { id: "all", label: "Все" },
-                  { id: "todo", label: "Новые" },
-                  { id: "done", label: "Решённые" },
-                ] as const
-              ).map((st) => (
-                <button
-                  key={st.id}
-                  type="button"
-                  className={`mini-chip-btn ${statusFilter === st.id ? "is-selected" : ""}`}
-                  onClick={() => setStatusFilter(st.id)}
-                >
-                  {st.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="bank-mini-group">
-              {(
-                [
-                  { id: "all", label: "Любая ★" },
-                  { id: "easy", label: "1–2★" },
-                  { id: "mid", label: "3★" },
-                  { id: "hard", label: "4–5★" },
-                ] as const
-              ).map((df) => (
-                <button
-                  key={df.id}
-                  type="button"
-                  className={`mini-chip-btn ${diffBand === df.id ? "is-selected" : ""}`}
-                  onClick={() => setDiffBand(df.id)}
-                >
-                  {df.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Sort Bar */}
-          <div className="bank-sort-row">
+          <div className="bank-toolbar">
             <div className="bank-found-count">
-              <span>Найдено: {filteredQuick.length}</span>
+              <span>
+                Найдено: <strong>{filteredQuick.length}</strong>
+              </span>
               {hasQuickActiveFilters && (
-                <button
-                  type="button"
-                  className="bank-reset-link"
-                  onClick={resetQuickFilters}
-                >
-                  <RotateCcw size={12} />
-                  <span>Сбросить</span>
+                <button type="button" className="bank-reset-btn" onClick={resetQuickFilters}>
+                  Сбросить
                 </button>
               )}
             </div>
 
-            <label className="bank-sort-control">
-              <ArrowUpDown size={14} />
-              <select
-                className="bank-sort-select"
-                data-testid="bank-sort-select"
-                value={quickSort}
-                onChange={(e) => setQuickSort(e.target.value as QuickSortId)}
-                aria-label="Сортировка быстрых задач"
+            <div className="bank-actions">
+              <button
+                type="button"
+                className={`bank-action-btn ${activeChips.length > 0 ? "has-active" : ""}`}
+                data-testid="bank-open-filters"
+                onClick={() => setOpenSheet("filters")}
               >
-                <option value="default">По порядку</option>
-                <option value="diff_asc">Сложность: 1★ → 5★</option>
-                <option value="diff_desc">Сложность: 5★ → 1★</option>
-                <option value="kind">Формат: 2D-цепочки → Тесты</option>
-                <option value="unsolved_first">Сначала нерешённые</option>
-              </select>
-            </label>
+                <SlidersHorizontal size={14} />
+                <span>Фильтры</span>
+                {activeChips.length > 0 && <span className="bank-badge-dot">{activeChips.length}</span>}
+              </button>
+              <button
+                type="button"
+                className={`bank-action-btn ${isCustomSort ? "has-active" : ""}`}
+                data-testid="bank-open-sort"
+                onClick={() => setOpenSheet("sort")}
+              >
+                <ArrowUpDown size={14} />
+                <span>{currentSortShort}</span>
+              </button>
+            </div>
           </div>
 
+          {activeChips.length > 0 && (
+            <div className="bank-active-strip">
+              {activeChips.map((chip) => (
+                <button key={chip.key} type="button" className="bank-active-chip" onClick={chip.clear}>
+                  <span>{chip.label}</span>
+                  <X size={12} />
+                </button>
+              ))}
+            </div>
+          )}
+
           {filteredQuick.length === 0 ? (
-            <div className="editor-empty" style={{ marginTop: 12 }}>
+            <div className="editor-empty" style={{ marginTop: 8 }}>
               По выбранным фильтрам задач нет. Попробуйте сбросить фильтр.
             </div>
           ) : (
@@ -776,6 +806,13 @@ export function ProblemBank({
                     : null;
                 const stageNum = pb.stageCount ?? pb.step?.chain?.arrows?.length;
                 const isLoadingItem = loadingQuickId === pb.id;
+                const crumbs = [
+                  trackBadge,
+                  typeof stageNum === "number" && stageNum > 0 ? pluralizeStages(stageNum) : null,
+                  grp,
+                  pb.gradeLevel && pb.gradeLevel !== "all" ? `${pb.gradeLevel} кл` : null,
+                ].filter(Boolean);
+
                 return (
                   <button
                     key={pb.id}
@@ -786,33 +823,28 @@ export function ProblemBank({
                     onClick={() => onOpenProblem(pb)}
                   >
                     <div className="bank-card-top">
-                      <div className="bank-card-badges">
-                        <span className="trap-source">{getSectionLabel(pb.section)}</span>
-                        {trackBadge && <span className="bank-grp-pill">{trackBadge}</span>}
-                        {typeof stageNum === "number" && stageNum > 0 && (
-                          <span className="bank-grade-pill">{stageNum} стадий</span>
-                        )}
-                        {grp && <span className="bank-grp-pill">{grp}</span>}
-                        {pb.gradeLevel && pb.gradeLevel !== "all" && (
-                          <span className="bank-grade-pill">{pb.gradeLevel} кл</span>
-                        )}
+                      <div className="bank-card-breadcrumb">
+                        <span className={`bank-crumb-accent ${sectionAccentClass(pb.section)}`}>
+                          {getSectionLabel(pb.section)}
+                        </span>
+                        {crumbs.length > 0 && <span>{` · ${crumbs.join(" · ")}`}</span>}
                       </div>
                       <div className="bank-card-right">
-                        <span className="meta-pill">{isLoadingItem ? "…" : `${pb.difficulty}★`}</span>
-                        {done && <CheckCircle2 size={17} className="bank-done-icon" />}
+                        <span className="bank-card-stars">{isLoadingItem ? "…" : `${pb.difficulty}★`}</span>
+                        {done && <CheckCircle2 size={16} className="bank-done-icon" />}
                       </div>
                     </div>
 
                     <div className="bank-card-title">{pb.title}</div>
 
                     <div className="bank-card-foot">
-                      <span className={`bank-kind-pill is-${badge.kind}`}>
+                      <span className="bank-card-kind">
                         {badge.kind === "chain" ? (
-                          <GitBranch size={12} />
+                          <GitBranch size={13} />
                         ) : badge.kind === "multi" ? (
-                          <Layers size={12} />
+                          <Layers size={13} />
                         ) : (
-                          <Sparkles size={12} />
+                          <Sparkles size={13} />
                         )}
                         <span>{isLoadingItem ? "Загрузка…" : badge.label}</span>
                       </span>
@@ -829,7 +861,6 @@ export function ProblemBank({
         </>
       ) : (
         <>
-          {/* REAL OLYMPIADS MODE */}
           <div className="bank-search-wrap">
             <Search size={16} className="bank-search-icon" />
             <input
@@ -852,224 +883,65 @@ export function ProblemBank({
             )}
           </div>
 
-          {/* Olympiad / Stage filter */}
-          <div className="filter-strip" role="tablist" aria-label="Олимпиада">
-            {OLYMPIAD_CHIPS.map((o) => (
-              <button
-                key={o.id}
-                type="button"
-                role="tab"
-                aria-selected={realOlympiad === o.id}
-                data-testid={`bank-oly-${o.id}`}
-                className={`filter-pill ${realOlympiad === o.id ? "is-active" : ""}`}
-                onClick={() => setRealOlympiad(o.id)}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Section filter */}
-          <div className="filter-strip" role="tablist" aria-label="Раздел реальных задач">
-            {SECTION_CHIPS_REAL.map((ch) => (
-              <button
-                key={ch.id}
-                type="button"
-                role="tab"
-                aria-selected={realSection === ch.id}
-                data-testid={`bank-real-sec-${ch.id}`}
-                className={`filter-pill ${realSection === ch.id ? "is-active" : ""}`}
-                onClick={() => {
-                  setRealSection(ch.id);
-                  setRealGroup("all");
-                }}
-              >
-                {ch.label}
-              </button>
-            ))}
-          </div>
-
-          {/* 8 Inorganic Periodic Groups */}
-          {realSection === "inorganic" && (
-            <div className="bank-subfilter-box" data-testid="bank-real-inorganic-groups">
-              <div className="bank-subfilter-title">
-                <Filter size={13} />
-                <span>Группы элементов (Химэл):</span>
-              </div>
-              <div className="bank-chips-wrap">
-                {INORGANIC_GROUPS.map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    data-testid={`bank-real-grp-${g.id}`}
-                    className={`mini-chip-btn ${realGroup === g.id ? "is-selected" : ""}`}
-                    onClick={() => setRealGroup(g.id)}
-                  >
-                    {g.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Secondary filters: Grade, Tour, Year, Status, Difficulty, Solution */}
-          <div className="bank-subfilter-box bank-real-extra-filters">
-            <div className="bank-extra-row">
-              <div className="bank-mini-group">
-                {(["all", "8", "9", "10", "11"] as const).map((gl) => (
-                  <button
-                    key={gl}
-                    type="button"
-                    className={`mini-chip-btn ${realGrade === gl ? "is-selected" : ""}`}
-                    onClick={() => setRealGrade(gl)}
-                  >
-                    {gl === "all" ? "Все кл" : `${gl} кл`}
-                  </button>
-                ))}
-              </div>
-
-              <select
-                className="bank-year-select"
-                aria-label="Год олимпиады"
-                data-testid="bank-real-year"
-                value={realYear}
-                onChange={(e) => setRealYear(e.target.value)}
-              >
-                <option value="all">Все годы</option>
-                {realYears.map((y) => (
-                  <option key={y} value={String(y)}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="bank-extra-row">
-              <div className="bank-mini-group">
-                {(
-                  [
-                    { id: "all", label: "Все туры" },
-                    { id: "1", label: "Тур 1" },
-                    { id: "2", label: "Тур 2" },
-                    { id: "prac", label: "Практур" },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className={`mini-chip-btn ${realTour === t.id ? "is-selected" : ""}`}
-                    onClick={() => setRealTour(t.id)}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                className={`mini-chip-btn ${onlyWithSolution ? "is-selected" : ""}`}
-                onClick={() => setOnlyWithSolution((v) => !v)}
-              >
-                <BookOpen size={12} />
-                <span>С разбором</span>
-              </button>
-            </div>
-
-            <div className="bank-meta-filters">
-              <div className="bank-mini-group">
-                {(
-                  [
-                    { id: "all", label: "Все" },
-                    { id: "todo", label: "Новые" },
-                    { id: "done", label: "Решённые" },
-                  ] as const
-                ).map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    className={`mini-chip-btn ${realStatus === st.id ? "is-selected" : ""}`}
-                    onClick={() => setRealStatus(st.id)}
-                  >
-                    {st.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="bank-mini-group">
-                {(
-                  [
-                    { id: "all", label: "Любая ★" },
-                    { id: "easy", label: "1–2★" },
-                    { id: "mid", label: "3★" },
-                    { id: "hard", label: "4–5★" },
-                  ] as const
-                ).map((df) => (
-                  <button
-                    key={df.id}
-                    type="button"
-                    className={`mini-chip-btn ${realDiff === df.id ? "is-selected" : ""}`}
-                    onClick={() => setRealDiff(df.id)}
-                  >
-                    {df.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Sort Bar */}
-          <div className="bank-sort-row">
+          <div className="bank-toolbar">
             <div className="bank-found-count">
-              <span>Найдено: {realData ? filteredReal.length : "…"}</span>
+              <span>
+                Найдено: <strong>{realData ? filteredReal.length : "…"}</strong>
+              </span>
               {hasRealActiveFilters && (
-                <button
-                  type="button"
-                  className="bank-reset-link"
-                  onClick={resetRealFilters}
-                >
-                  <RotateCcw size={12} />
-                  <span>Сбросить</span>
+                <button type="button" className="bank-reset-btn" onClick={resetRealFilters}>
+                  Сбросить
                 </button>
               )}
             </div>
 
-            <label className="bank-sort-control">
-              <ArrowUpDown size={14} />
-              <select
-                className="bank-sort-select"
-                data-testid="bank-sort-select"
-                value={realSort}
-                onChange={(e) => setRealSort(e.target.value as RealSortId)}
-                aria-label="Сортировка реальных задач"
+            <div className="bank-actions">
+              <button
+                type="button"
+                className={`bank-action-btn ${activeChips.length > 0 ? "has-active" : ""}`}
+                data-testid="bank-open-filters"
+                onClick={() => setOpenSheet("filters")}
               >
-                <option value="year_desc">Сначала свежие (2026 → 2018)</option>
-                <option value="year_asc">Сначала ранние (2018 → 2026)</option>
-                <option value="diff_asc">Сложность: 1★ → 5★</option>
-                <option value="diff_desc">Сложность: 5★ → 1★</option>
-                <option value="tier_asc">Уровень: РЭ → Всесиб/МОШ → ЗЭ</option>
-                <option value="short_first">Короткие условия сначала</option>
-                <option value="unsolved_first">Сначала нерешённые</option>
-              </select>
-            </label>
+                <SlidersHorizontal size={14} />
+                <span>Фильтры</span>
+                {activeChips.length > 0 && <span className="bank-badge-dot">{activeChips.length}</span>}
+              </button>
+              <button
+                type="button"
+                className={`bank-action-btn ${isCustomSort ? "has-active" : ""}`}
+                data-testid="bank-open-sort"
+                onClick={() => setOpenSheet("sort")}
+              >
+                <ArrowUpDown size={14} />
+                <span>{currentSortShort}</span>
+              </button>
+            </div>
           </div>
 
+          {activeChips.length > 0 && (
+            <div className="bank-active-strip">
+              {activeChips.map((chip) => (
+                <button key={chip.key} type="button" className="bank-active-chip" onClick={chip.clear}>
+                  <span>{chip.label}</span>
+                  <X size={12} />
+                </button>
+              ))}
+            </div>
+          )}
+
           {realLoading ? (
-            <div className="editor-empty" style={{ marginTop: 10 }}>
+            <div className="editor-empty" style={{ marginTop: 8 }}>
               Загрузка архива 773 реальных олимпиадных задач…
             </div>
           ) : realError ? (
-            <div className="editor-empty" style={{ marginTop: 10 }}>
+            <div className="editor-empty" style={{ marginTop: 8 }}>
               <div style={{ marginBottom: 8 }}>{realError}</div>
-              <button
-                type="button"
-                className="mini-chip-btn is-primary"
-                onClick={loadRealArchive}
-              >
+              <button type="button" className="mini-chip-btn is-primary" onClick={loadRealArchive}>
                 Повторить загрузку
               </button>
             </div>
           ) : filteredReal.length === 0 ? (
-            <div className="editor-empty" style={{ marginTop: 10 }}>
+            <div className="editor-empty" style={{ marginTop: 8 }}>
               По выбранным фильтрам реальных задач не найдено.
             </div>
           ) : (
@@ -1080,6 +952,13 @@ export function ProblemBank({
                 const secLabel = getSectionLabel(rp.section);
                 const grpLabel = getGroupLabel(rp.inorganicGroup);
                 const tourLabel = getTourLabel(rp.tour);
+                const crumbs = [
+                  rp.year,
+                  rp.grade > 0 ? `${rp.grade} кл` : null,
+                  rp.tour !== "1" ? tourLabel : null,
+                  secLabel,
+                  grpLabel,
+                ].filter(Boolean);
 
                 return (
                   <button
@@ -1090,48 +969,37 @@ export function ProblemBank({
                     onClick={() => setSelectedRealId(rp.id)}
                   >
                     <div className="bank-card-top">
-                      <div className="bank-card-badges">
-                        <span className={`oly-pill is-${rp.olympiadKey}`}>{olyLabel}</span>
-                        <span className="bank-year-pill">{rp.year}</span>
-                        {rp.grade > 0 && (
-                          <span className="bank-grade-pill">{rp.grade} кл</span>
-                        )}
-                        {rp.tour !== "1" && (
-                          <span className="bank-tour-pill">{tourLabel}</span>
-                        )}
-                        <span className="trap-source">{secLabel}</span>
-                        {grpLabel && <span className="bank-grp-pill">{grpLabel}</span>}
+                      <div className="bank-card-breadcrumb">
+                        <span className={`bank-crumb-accent ${sectionAccentClass(rp.olympiadKey)}`}>
+                          {olyLabel}
+                        </span>
+                        <span>{` · ${crumbs.join(" · ")}`}</span>
                       </div>
                       <div className="bank-card-right">
-                        <span className="meta-pill">{rp.difficulty}★</span>
-                        {done && <CheckCircle2 size={17} className="bank-done-icon" />}
+                        <span className="bank-card-stars">{rp.difficulty}★</span>
+                        {done && <CheckCircle2 size={16} className="bank-done-icon" />}
                       </div>
                     </div>
 
                     <div className="bank-card-title">{rp.title}</div>
 
-                    {rp.summaryRu && (
-                      <div className="real-card-summary">{rp.summaryRu}</div>
-                    )}
+                    {rp.summaryRu && <div className="real-card-summary">{rp.summaryRu}</div>}
 
                     <div className="bank-card-foot">
-                      <div className="bank-foot-pills">
-                        <span className={`bank-kind-pill ${rp.hasSolution ? "is-sol" : ""}`}>
-                          <BookOpen size={12} />
-                          <span>{rp.hasSolution ? "С разбором" : "Только условие"}</span>
-                        </span>
+                      <span className={`bank-card-kind ${rp.hasSolution ? "is-sol" : ""}`}>
+                        <BookOpen size={13} />
+                        <span>{rp.hasSolution ? "С разбором" : "Только условие"}</span>
                         {rp.statementImageCount > 0 && (
-                          <span className="bank-kind-pill is-media">
+                          <>
+                            <span>·</span>
                             <ImageIcon size={12} />
                             <span>Схемы PDF</span>
-                          </span>
+                          </>
                         )}
-                      </div>
+                      </span>
 
                       {rp.keySubstances.length > 0 && (
-                        <span className="bank-tags">
-                          {rp.keySubstances.slice(0, 3).join(" · ")}
-                        </span>
+                        <span className="bank-tags">{rp.keySubstances.slice(0, 3).join(" · ")}</span>
                       )}
                     </div>
                   </button>
@@ -1151,6 +1019,361 @@ export function ProblemBank({
             </div>
           )}
         </>
+      )}
+
+      {/* Bottom Sheet: Filters or Sort */}
+      {openSheet && (
+        <div
+          className="bank-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={openSheet === "sort" ? "Сортировка задач" : "Фильтры банка задач"}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenSheet(null);
+          }}
+        >
+          <div className="bank-sheet-panel">
+            <div className="bank-sheet-handle" />
+            <div className="bank-sheet-head">
+              <span className="bank-sheet-title">
+                {openSheet === "sort" ? "Сортировка задач" : "Фильтры"}
+              </span>
+              <button
+                type="button"
+                className="bank-sheet-close"
+                aria-label="Закрыть"
+                onClick={() => setOpenSheet(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="bank-sheet-body">
+              {openSheet === "sort" ? (
+                <div className="bank-sort-list" data-testid="bank-sort-options">
+                  {(mode === "quick" ? QUICK_SORT_OPTIONS : REAL_SORT_OPTIONS).map((opt) => {
+                    const selected = mode === "quick" ? quickSort === opt.id : realSort === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`bank-sort-opt ${selected ? "is-selected" : ""}`}
+                        onClick={() => {
+                          if (mode === "quick") setQuickSort(opt.id as QuickSortId);
+                          else setRealSort(opt.id as RealSortId);
+                          setOpenSheet(null);
+                        }}
+                      >
+                        <span>{opt.label}</span>
+                        {selected && <Check size={16} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : mode === "quick" ? (
+                <>
+                  {section === "organic_chains" && (
+                    <div className="bank-sheet-group" data-testid="bank-organic-chains-filters">
+                      <div className="bank-sheet-label">Уровень и длина органической цепочки</div>
+                      <div className="bank-sheet-chips" style={{ marginBottom: 8 }}>
+                        {CHAIN_LEVEL_CHIPS.map((lv) => (
+                          <button
+                            key={lv.id}
+                            type="button"
+                            data-testid={`bank-chain-lvl-${lv.id}`}
+                            className={`bank-sheet-chip ${chainLevel === lv.id ? "is-selected" : ""}`}
+                            onClick={() => setChainLevel(lv.id)}
+                          >
+                            {lv.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="bank-sheet-chips">
+                        {(
+                          [
+                            { id: "all", label: "Любая длина" },
+                            { id: "4_5", label: "4–5 стадий" },
+                            { id: "6_7", label: "6–7 стадий" },
+                          ] as const
+                        ).map((ln) => (
+                          <button
+                            key={ln.id}
+                            type="button"
+                            data-testid={`bank-chain-len-${ln.id}`}
+                            className={`bank-sheet-chip ${chainLength === ln.id ? "is-selected" : ""}`}
+                            onClick={() => setChainLength(ln.id)}
+                          >
+                            {ln.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {section === "inorganic" && (
+                    <div className="bank-sheet-group" data-testid="bank-inorganic-groups">
+                      <div className="bank-sheet-label">Группы элементов (Химэл)</div>
+                      <div className="bank-sheet-chips">
+                        {INORGANIC_GROUPS.map((g) => (
+                          <button
+                            key={g.id}
+                            type="button"
+                            data-testid={`bank-grp-${g.id}`}
+                            className={`bank-sheet-chip ${group === g.id ? "is-selected" : ""}`}
+                            onClick={() => setGroup(g.id)}
+                          >
+                            {g.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(section === "physical" || section === "organic") && (
+                    <div className="bank-sheet-group" data-testid="bank-grade-filter">
+                      <div className="bank-sheet-label">Класс</div>
+                      <div className="bank-sheet-chips">
+                        {(section === "organic"
+                          ? (["all", "10", "11"] as GradeLevel[])
+                          : (["all", "9", "10", "11"] as GradeLevel[])
+                        ).map((gl) => (
+                          <button
+                            key={gl}
+                            type="button"
+                            className={`bank-sheet-chip ${grade === gl ? "is-selected" : ""}`}
+                            onClick={() => setGrade(gl)}
+                          >
+                            {gl === "all" ? "Все классы" : `${gl} кл`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="bank-sheet-group">
+                    <div className="bank-sheet-label">Статус</div>
+                    <div className="bank-sheet-chips">
+                      {(
+                        [
+                          { id: "all", label: "Все" },
+                          { id: "todo", label: "Новые" },
+                          { id: "done", label: "Решённые" },
+                        ] as const
+                      ).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          className={`bank-sheet-chip ${statusFilter === st.id ? "is-selected" : ""}`}
+                          onClick={() => setStatusFilter(st.id)}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bank-sheet-group">
+                    <div className="bank-sheet-label">Сложность</div>
+                    <div className="bank-sheet-chips">
+                      {(
+                        [
+                          { id: "all", label: "Любая ★" },
+                          { id: "easy", label: "1–2★" },
+                          { id: "mid", label: "3★" },
+                          { id: "hard", label: "4–5★" },
+                        ] as const
+                      ).map((df) => (
+                        <button
+                          key={df.id}
+                          type="button"
+                          className={`bank-sheet-chip ${diffBand === df.id ? "is-selected" : ""}`}
+                          onClick={() => setDiffBand(df.id)}
+                        >
+                          {df.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="bank-sheet-group">
+                    <div className="bank-sheet-label">Олимпиада и этап</div>
+                    <div className="bank-sheet-chips">
+                      {OLYMPIAD_CHIPS.map((o) => (
+                        <button
+                          key={o.id}
+                          type="button"
+                          data-testid={`bank-oly-${o.id}`}
+                          className={`bank-sheet-chip ${realOlympiad === o.id ? "is-selected" : ""}`}
+                          onClick={() => setRealOlympiad(o.id)}
+                        >
+                          {o.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bank-sheet-group">
+                    <div className="bank-sheet-label">Раздел химии</div>
+                    <div className="bank-sheet-chips">
+                      {SECTION_CHIPS_REAL.map((ch) => (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          data-testid={`bank-real-sec-${ch.id}`}
+                          className={`bank-sheet-chip ${realSection === ch.id ? "is-selected" : ""}`}
+                          onClick={() => {
+                            setRealSection(ch.id);
+                            setRealGroup("all");
+                          }}
+                        >
+                          {ch.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {realSection === "inorganic" && (
+                    <div className="bank-sheet-group" data-testid="bank-real-inorganic-groups">
+                      <div className="bank-sheet-label">Группы элементов (Химэл)</div>
+                      <div className="bank-sheet-chips">
+                        {INORGANIC_GROUPS.map((g) => (
+                          <button
+                            key={g.id}
+                            type="button"
+                            data-testid={`bank-real-grp-${g.id}`}
+                            className={`bank-sheet-chip ${realGroup === g.id ? "is-selected" : ""}`}
+                            onClick={() => setRealGroup(g.id)}
+                          >
+                            {g.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="bank-sheet-group">
+                    <div className="bank-sheet-label">Класс, тур и год</div>
+                    <div className="bank-sheet-chips" style={{ marginBottom: 8 }}>
+                      {(["all", "8", "9", "10", "11"] as const).map((gl) => (
+                        <button
+                          key={gl}
+                          type="button"
+                          className={`bank-sheet-chip ${realGrade === gl ? "is-selected" : ""}`}
+                          onClick={() => setRealGrade(gl)}
+                        >
+                          {gl === "all" ? "Все кл" : `${gl} кл`}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="bank-sheet-chips" style={{ alignItems: "center" }}>
+                      {(
+                        [
+                          { id: "all", label: "Все туры" },
+                          { id: "1", label: "Тур 1" },
+                          { id: "2", label: "Тур 2" },
+                          { id: "prac", label: "Практур" },
+                        ] as const
+                      ).map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          className={`bank-sheet-chip ${realTour === t.id ? "is-selected" : ""}`}
+                          onClick={() => setRealTour(t.id)}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                      <select
+                        className="bank-year-select"
+                        aria-label="Год олимпиады"
+                        data-testid="bank-real-year"
+                        value={realYear}
+                        onChange={(e) => setRealYear(e.target.value)}
+                      >
+                        <option value="all">Все годы</option>
+                        {realYears.map((y) => (
+                          <option key={y} value={String(y)}>
+                            {y}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="bank-sheet-group">
+                    <div className="bank-sheet-label">Статус, разбор и сложность</div>
+                    <div className="bank-sheet-chips" style={{ marginBottom: 8 }}>
+                      {(
+                        [
+                          { id: "all", label: "Все" },
+                          { id: "todo", label: "Новые" },
+                          { id: "done", label: "Решённые" },
+                        ] as const
+                      ).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          className={`bank-sheet-chip ${realStatus === st.id ? "is-selected" : ""}`}
+                          onClick={() => setRealStatus(st.id)}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className={`bank-sheet-chip ${onlyWithSolution ? "is-selected" : ""}`}
+                        onClick={() => setOnlyWithSolution((v) => !v)}
+                      >
+                        Только с разбором
+                      </button>
+                    </div>
+                    <div className="bank-sheet-chips">
+                      {(
+                        [
+                          { id: "all", label: "Любая ★" },
+                          { id: "easy", label: "1–2★" },
+                          { id: "mid", label: "3★" },
+                          { id: "hard", label: "4–5★" },
+                        ] as const
+                      ).map((df) => (
+                        <button
+                          key={df.id}
+                          type="button"
+                          className={`bank-sheet-chip ${realDiff === df.id ? "is-selected" : ""}`}
+                          onClick={() => setRealDiff(df.id)}
+                        >
+                          {df.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {openSheet === "filters" && (
+              <div className="bank-sheet-foot">
+                <button
+                  type="button"
+                  className="bank-sheet-btn-sec"
+                  onClick={mode === "quick" ? resetQuickDrawerFilters : resetRealDrawerFilters}
+                >
+                  Сбросить
+                </button>
+                <button
+                  type="button"
+                  className="bank-sheet-btn-pri"
+                  data-testid="bank-filters-apply"
+                  onClick={() => setOpenSheet(null)}
+                >
+                  Показать ({mode === "quick" ? filteredQuick.length : realData ? filteredReal.length : "…"})
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {selectedRealId !== null &&
