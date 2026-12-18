@@ -451,7 +451,7 @@ export function AdminPanel({
                       });
                     }}
                   >
-                    <option value="general">Общая база</option>
+                    <option value="general">Общая химия</option>
                     <option value="inorganic">Неорганика (Химэл)</option>
                     <option value="physical">Физхимия</option>
                     <option value="organic">Органика</option>
@@ -559,7 +559,7 @@ export function AdminPanel({
                     { id: "physical", label: "Физхимия" },
                     { id: "organic", label: "Органика" },
                     { id: "analytical", label: "Аналитика" },
-                    { id: "general", label: "Общая база" },
+                    { id: "general", label: "Общая химия" },
                   ] as const
                 ).map((ch) => (
                   <button

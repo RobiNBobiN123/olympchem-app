@@ -19,9 +19,9 @@ const TRACK_META = [
     title: "0 → Муник",
     subtitle: "С самого нуля до победы на муниципальном этапе (8–11 кл)",
     modules: {
-      general: 6,
+      general: 13,
       inorganic: 10,
-      analytical: 7,
+      analytical: 0,
       physical: 4,
       organic: 15,
       biochem_polymers: 0,
@@ -72,7 +72,7 @@ const TRACK_META = [
 ];
 
 const SECTION_META = [
-  { id: "general", shortName: "Общая база", fullName: "Общая химия (Муник → Рег)" },
+  { id: "general", shortName: "Общая химия", fullName: "Общая химия" },
   { id: "inorganic", shortName: "Неорганика", fullName: "Неорганическая химия и Химэл" },
   { id: "physical", shortName: "Физхимия", fullName: "Физическая химия" },
   { id: "organic", shortName: "Органика", fullName: "Органическая химия" },

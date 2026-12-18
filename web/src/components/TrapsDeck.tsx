@@ -11,7 +11,7 @@ interface TrapsDeckProps {
 
 const SECTION_FILTERS: Array<{ id: SectionId | "all"; label: string }> = [
   { id: "all", label: "Все разделы" },
-  { id: "general", label: "Общая база" },
+  { id: "general", label: "Общая химия" },
   { id: "inorganic", label: "Неорганика" },
   { id: "physical", label: "Физхимия" },
   { id: "organic", label: "Органика" },

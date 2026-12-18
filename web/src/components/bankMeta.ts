@@ -22,7 +22,7 @@ export const SECTION_CHIPS_QUICK: { id: QuickSectionFilter; label: string }[] = 
   { id: "physical", label: "Физхимия" },
   { id: "organic", label: "Органика" },
   { id: "analytical", label: "Аналитика" },
-  { id: "general", label: "Общая база" },
+  { id: "general", label: "Общая химия" },
 ];
 
 export const CHAIN_LEVEL_CHIPS: { id: ChainLevelFilter; label: string }[] = [
