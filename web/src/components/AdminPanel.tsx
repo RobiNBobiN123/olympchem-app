@@ -1,5 +1,6 @@
 import { ChangeEvent, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -33,6 +34,7 @@ import { AdminChatPanel } from "./AdminChatPanel";
 import { KeyManager } from "./KeyManager";
 import { ModuleEditor } from "./ModuleEditor";
 import { INORGANIC_GROUPS } from "./ProblemBank";
+import { StudentMonitor } from "./StudentMonitor";
 
 interface AdminPanelProps {
   session: AuthSession;
@@ -108,7 +110,8 @@ export function AdminPanel({
   onSaveCourse,
   onPreviewLesson,
 }: AdminPanelProps) {
-  const [subTab, setSubTab] = useState<"courses" | "bank" | "keys" | "chats">("courses");
+  const [subTab, setSubTab] = useState<"monitor" | "courses" | "bank" | "keys" | "chats">("courses");
+  const [monitorKeyFilter, setMonitorKeyFilter] = useState<string>("");
   const [trackId, setTrackId] = useState<string>(curriculum.tracks[0]?.id ?? "vsosh_re");
   const [sectionId, setSectionId] = useState<SectionId>(
     curriculum.tracks[0]?.sections[0]?.id ?? "inorganic"
@@ -370,7 +373,19 @@ export function AdminPanel({
           </div>
         </div>
 
-        <div className="admin-subtabs is-four">
+        <div className="admin-subtabs is-five">
+          <button
+            type="button"
+            className={`admin-subtab ${subTab === "monitor" ? "is-active" : ""}`}
+            data-testid="admin-tab-monitor"
+            onClick={() => {
+              setMonitorKeyFilter("");
+              setSubTab("monitor");
+            }}
+          >
+            <Activity size={16} />
+            <span>Наблюдение</span>
+          </button>
           <button
             type="button"
             className={`admin-subtab ${subTab === "courses" ? "is-active" : ""}`}
@@ -418,10 +433,18 @@ export function AdminPanel({
       {saveError && <div className="auth-error">{saveError}</div>}
       {importMsg && <div className="admin-info-banner">{importMsg}</div>}
 
-      {subTab === "chats" ? (
+      {subTab === "monitor" ? (
+        <StudentMonitor accessKey={session.code} initialKeyFilter={monitorKeyFilter} />
+      ) : subTab === "chats" ? (
         <AdminChatPanel session={session} onUnreadTotalChange={onUnreadAdminChatsChange} />
       ) : subTab === "keys" ? (
-        <KeyManager accessKey={session.code} />
+        <KeyManager
+          accessKey={session.code}
+          onInspectKey={(code) => {
+            setMonitorKeyFilter(code);
+            setSubTab("monitor");
+          }}
+        />
       ) : subTab === "bank" ? (
         editingBankProblem ? (
           <div className="admin-courses-wrap">

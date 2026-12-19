@@ -59,6 +59,8 @@ export interface KeyPresenceDevice {
   lastSeenAt: string | null;
   currentActivity?: string;
   isOnline: boolean;
+  progressSummary?: KeyProgressSummary | null;
+  todayActions?: number;
 }
 
 export interface KeyProgressSummary {
@@ -464,4 +466,110 @@ export interface AdminAiConfigPayload {
   config: AdminAiConfigView;
   usage: AdminAiUsageSummary;
   defaultPrompt: string;
+}
+
+export interface StudentProgressDetail {
+  completedSteps: Record<string, number[]>;
+  solvedBankIds: string[];
+  solvedRealIds: number[];
+}
+
+export type ActivityEventType =
+  | "login"
+  | "nav"
+  | "lesson_open"
+  | "quick_open"
+  | "real_open"
+  | "step_done"
+  | "lesson_done"
+  | "quick_solved"
+  | "real_solved"
+  | "answer_wrong"
+  | "answer_revealed"
+  | "hint_used"
+  | "chat_msg";
+
+export interface ActivityEventRecord {
+  id: string;
+  at: string;
+  code?: string;
+  keyLabel?: string;
+  deviceId?: string;
+  displayName?: string;
+  deviceLabel?: string;
+  ip?: string;
+  type: ActivityEventType | string;
+  title: string;
+  detail?: string;
+}
+
+export interface MonitoringModuleProgress {
+  lessonId: string;
+  title: string;
+  trackId: string;
+  trackTitle: string;
+  sectionId: string;
+  sectionName: string;
+  doneSteps: number;
+  totalSteps: number;
+  pct: number;
+  isCompleted: boolean;
+}
+
+export interface MonitoringQuickItem {
+  id: string;
+  title: string;
+  section: string;
+  difficulty: number;
+}
+
+export interface MonitoringRealItem {
+  id: number;
+  title: string;
+  olympiad: string;
+  year: number;
+  grade: number;
+}
+
+export interface MonitoringStudentRecord {
+  code: string;
+  keyLabel: string;
+  role: UserRole;
+  deviceId: string;
+  displayName: string;
+  deviceLabel: string;
+  ip: string;
+  firstSeenAt: string | null;
+  lastSeenAt: string | null;
+  isOnline: boolean;
+  activeToday: boolean;
+  todayActions: number;
+  currentActivity: string;
+  progressSummary: KeyProgressSummary;
+  modules: MonitoringModuleProgress[];
+  solvedQuickList: MonitoringQuickItem[];
+  solvedRealList: MonitoringRealItem[];
+  recentEvents: ActivityEventRecord[];
+}
+
+export interface MonitoringKeyOption {
+  code: string;
+  label: string;
+  role: UserRole;
+  deviceCount: number;
+  onlineCount: number;
+}
+
+export interface AdminMonitoringPayload {
+  ok: boolean;
+  serverTime: string;
+  summary: {
+    totalStudents: number;
+    onlineStudents: number;
+    activeToday: number;
+    eventsToday: number;
+  };
+  keys: MonitoringKeyOption[];
+  students: MonitoringStudentRecord[];
+  liveFeed: ActivityEventRecord[];
 }

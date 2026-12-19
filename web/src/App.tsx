@@ -9,6 +9,7 @@ import {
   fetchFullCurriculumForAdmin,
   fetchLessonById,
   fetchQuickProblemById,
+  reportActivityEvent,
   saveCurriculum,
   sendPresencePing,
   verifySessionKey,
@@ -64,6 +65,7 @@ import {
   KeyProgressSummary,
   Lesson,
   SectionId,
+  StudentProgressDetail,
   TabId,
   UserProgressState,
 } from "./types";
@@ -284,6 +286,35 @@ export function App() {
     };
   }, [state.completedSteps, state.solvedBankIds, state.solvedRealIds, state.masteredTraps.length]);
 
+  const progressDetail = useMemo<StudentProgressDetail>(
+    () => ({
+      completedSteps: state.completedSteps,
+      solvedBankIds: state.solvedBankIds ?? [],
+      solvedRealIds: state.solvedRealIds ?? [],
+    }),
+    [state.completedSteps, state.solvedBankIds, state.solvedRealIds]
+  );
+
+  const buildProgressSnapshot = useCallback((st: UserProgressState) => {
+    const entries = Object.values(st.completedSteps);
+    const completedSteps = entries.reduce((acc, arr) => acc + new Set(arr).size, 0);
+    const completedLessons = entries.filter((arr) => arr.length > 0).length;
+    return {
+      progressSummary: {
+        completedLessons,
+        completedSteps,
+        solvedQuick: (st.solvedBankIds ?? []).length,
+        solvedReal: (st.solvedRealIds ?? []).length,
+        masteredTraps: st.masteredTraps.length,
+      },
+      progressDetail: {
+        completedSteps: st.completedSteps,
+        solvedBankIds: st.solvedBankIds ?? [],
+        solvedRealIds: st.solvedRealIds ?? [],
+      },
+    };
+  }, []);
+
   const currentActivity = useMemo(() => {
     const modalLes = previewLesson ?? activeLesson;
     if (modalLes) {
@@ -343,13 +374,17 @@ export function App() {
 
   const latestPingRef = useRef({
     activity: currentActivity,
+    displayName: session?.displayName,
     progressSummary,
+    progressDetail,
     catalogVersion: catalog?.version,
     accessJson: JSON.stringify(session?.access ?? null),
   });
   latestPingRef.current = {
     activity: currentActivity,
+    displayName: session?.displayName,
     progressSummary,
+    progressDetail,
     catalogVersion: catalog?.version,
     accessJson: JSON.stringify(session?.access ?? null),
   };
@@ -359,7 +394,9 @@ export function App() {
     const snap = latestPingRef.current;
     const res = await sendPresencePing(session.code, {
       activity: snap.activity,
+      displayName: snap.displayName,
       progressSummary: snap.progressSummary,
+      progressDetail: snap.progressDetail,
     });
     if (!res.reachable) return;
     if (!res.valid) {
@@ -527,49 +564,100 @@ export function App() {
   const handleCompleteStep = (lessonId: string, stepIdx: number) => {
     if (lessonId.startsWith("bank:")) {
       const bankId = lessonId.slice("bank:".length);
-      setState((prev) => {
-        const existing = prev.solvedBankIds ?? [];
-        if (existing.includes(bankId)) return prev;
-        return { ...prev, solvedBankIds: [...existing, bankId] };
-      });
+      const existing = state.solvedBankIds ?? [];
+      if (existing.includes(bankId)) return;
+      const nextState: UserProgressState = {
+        ...state,
+        solvedBankIds: [...existing, bankId],
+      };
+      setState(nextState);
+      if (session) {
+        const snap = buildProgressSnapshot(nextState);
+        reportActivityEvent(session.code, {
+          type: "quick_solved",
+          problemId: bankId,
+          title: activeBankProblem?.title,
+          displayName: session.displayName,
+          ...snap,
+        });
+      }
       return;
     }
 
-    setState((prev) => {
-      const existing = prev.completedSteps[lessonId] ?? [];
-      if (existing.includes(stepIdx)) return prev;
-      return {
-        ...prev,
-        completedSteps: {
-          ...prev.completedSteps,
-          [lessonId]: [...existing, stepIdx].sort((a, b) => a - b),
-        },
-      };
-    });
+    const existing = state.completedSteps[lessonId] ?? [];
+    if (existing.includes(stepIdx)) return;
+    const nextSteps = [...existing, stepIdx].sort((a, b) => a - b);
+    const nextState: UserProgressState = {
+      ...state,
+      completedSteps: {
+        ...state.completedSteps,
+        [lessonId]: nextSteps,
+      },
+    };
+    setState(nextState);
+    if (session) {
+      const snap = buildProgressSnapshot(nextState);
+      const les = activeLesson && activeLesson.id === lessonId ? activeLesson : null;
+      const stepObj = les?.steps[stepIdx];
+      const totalLesSteps = les?.steps.length ?? 0;
+      const isLessonFinished = totalLesSteps > 0 && nextSteps.length >= totalLesSteps;
+      reportActivityEvent(session.code, {
+        type: isLessonFinished ? "lesson_done" : "step_done",
+        lessonId,
+        stepIndex: stepIdx,
+        title: les?.title,
+        detail: isLessonFinished
+          ? `Пройдены все ${totalLesSteps} шагов`
+          : `Шаг ${stepIdx + 1}${totalLesSteps ? `/${totalLesSteps}` : ""}${stepObj?.title ? `: ${stepObj.title}` : ""}`,
+        displayName: session.displayName,
+        ...snap,
+      });
+    }
   };
 
   const handleCompleteAllSteps = (lessonId: string, totalSteps: number) => {
     const allIndices = Array.from({ length: totalSteps }, (_, i) => i);
-    setState((prev) => ({
-      ...prev,
+    const nextState: UserProgressState = {
+      ...state,
       completedSteps: {
-        ...prev.completedSteps,
+        ...state.completedSteps,
         [lessonId]: allIndices,
       },
-    }));
+    };
+    setState(nextState);
+    if (session) {
+      const snap = buildProgressSnapshot(nextState);
+      const les = activeLesson && activeLesson.id === lessonId ? activeLesson : null;
+      reportActivityEvent(session.code, {
+        type: "lesson_done",
+        lessonId,
+        title: les?.title,
+        detail: `Зачёт сдан (${totalSteps} шагов)`,
+        displayName: session.displayName,
+        ...snap,
+      });
+    }
   };
 
   const handleToggleRealSolved = (problemId: number) => {
-    setState((prev) => {
-      const existing = prev.solvedRealIds ?? [];
-      const has = existing.includes(problemId);
-      return {
-        ...prev,
-        solvedRealIds: has
-          ? existing.filter((id) => id !== problemId)
-          : [...existing, problemId],
-      };
-    });
+    const existing = state.solvedRealIds ?? [];
+    const has = existing.includes(problemId);
+    const nextState: UserProgressState = {
+      ...state,
+      solvedRealIds: has
+        ? existing.filter((id) => id !== problemId)
+        : [...existing, problemId],
+    };
+    setState(nextState);
+    if (!has && session) {
+      const snap = buildProgressSnapshot(nextState);
+      reportActivityEvent(session.code, {
+        type: "real_solved",
+        realProblemId: problemId,
+        displayName: session.displayName,
+        ...snap,
+      });
+    }
   };
 
   const switchTab = (tab: TabId) => {
@@ -926,6 +1014,23 @@ export function App() {
               onCompleteStep={handleCompleteStep}
               onCompleteAllSteps={handleCompleteAllSteps}
               onStepChange={setActiveStepInfo}
+              onExerciseEvent={(ev) => {
+                if (!session || previewLesson) return;
+                const snap = buildProgressSnapshot(state);
+                const isBank = Boolean(activeBankProblem && !activeLesson);
+                reportActivityEvent(session.code, {
+                  type: ev.type,
+                  lessonId: isBank ? undefined : activeLesson?.id,
+                  problemId: isBank ? activeBankProblem?.id : undefined,
+                  stepIndex: ev.stepIndex,
+                  title: isBank ? activeBankProblem?.title : activeLesson?.title,
+                  detail: isBank
+                    ? ev.detail || "Быстрая задача"
+                    : `Шаг ${ev.stepIndex + 1}${ev.stepTitle ? `: ${ev.stepTitle}` : ""}${ev.detail ? ` (${ev.detail})` : ""}`,
+                  displayName: session.displayName,
+                  ...snap,
+                });
+              }}
               onOpenChat={() => setChatOpen(true)}
               chatUnreadCount={unreadUserChats}
               onClose={() => {

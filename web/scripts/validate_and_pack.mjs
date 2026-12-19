@@ -35,8 +35,8 @@ const TRACK_META = [
     modules: {
       general: 4,
       inorganic: 27,
-      physical: 9,
-      organic: 16,
+      physical: 12,
+      organic: 18,
       analytical: 6,
       biochem_polymers: 2,
     },
@@ -49,24 +49,10 @@ const TRACK_META = [
     modules: {
       general: 0,
       inorganic: 6,
-      physical: 4,
+      physical: 9,
       organic: 10,
       analytical: 4,
       biochem_polymers: 4,
-    },
-  },
-  {
-    id: "perechnevye_ze",
-    shortSuffix: "Всесиб/МОШ",
-    title: "Всесиб и МОШ",
-    subtitle: "Перечневые олимпиады I уровня (БВИ)",
-    modules: {
-      general: 0,
-      inorganic: 3,
-      physical: 3,
-      organic: 3,
-      analytical: 3,
-      biochem_polymers: 3,
     },
   },
 ];

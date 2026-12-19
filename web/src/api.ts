@@ -6,6 +6,7 @@ import {
   AdminAiConfigPayload,
   AdminAiConfigView,
   AdminChatsPayload,
+  AdminMonitoringPayload,
   AuthSession,
   BankProblem,
   CatalogDataset,
@@ -17,6 +18,7 @@ import {
   Lesson,
   RealProblem,
   RealProblemsCatalogDataset,
+  StudentProgressDetail,
   SupportChatThread,
   TrapCard,
   UserRole,
@@ -420,7 +422,12 @@ export interface PresencePingResult {
 
 export async function sendPresencePing(
   accessKey: string,
-  payload: { activity: string; progressSummary?: KeyProgressSummary }
+  payload: {
+    activity: string;
+    displayName?: string;
+    progressSummary?: KeyProgressSummary;
+    progressDetail?: StudentProgressDetail;
+  }
 ): Promise<PresencePingResult> {
   const res = await tryApiFetch("/api/ping", {
     method: "POST",
@@ -430,8 +437,10 @@ export async function sendPresencePing(
     },
     body: JSON.stringify({
       activity: payload.activity,
+      displayName: payload.displayName,
       deviceLabel: detectDeviceLabel(),
       progressSummary: payload.progressSummary,
+      progressDetail: payload.progressDetail,
     }),
   });
   if (!res.reachable || !res.json) {
@@ -1082,4 +1091,61 @@ export async function testAdminAiConfig(
     reply: typeof res.json.reply === "string" ? res.json.reply : undefined,
     error: typeof res.json.error === "string" ? res.json.error : undefined,
   };
+}
+
+export function reportActivityEvent(
+  accessKey: string,
+  payload: {
+    type:
+      | "step_done"
+      | "lesson_done"
+      | "quick_solved"
+      | "real_solved"
+      | "answer_wrong"
+      | "answer_revealed"
+      | "hint_used";
+    title?: string;
+    detail?: string;
+    lessonId?: string;
+    stepIndex?: number;
+    problemId?: string;
+    realProblemId?: number;
+    displayName?: string;
+    progressSummary?: KeyProgressSummary;
+    progressDetail?: StudentProgressDetail;
+  }
+): void {
+  if (!accessKey) return;
+  void tryApiFetch("/api/activity/event", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-access-key": accessKey,
+    },
+    body: JSON.stringify({
+      ...payload,
+      deviceLabel: detectDeviceLabel(),
+    }),
+  }).catch(() => {
+    // fire-and-forget telemetry
+  });
+}
+
+export async function fetchAdminMonitoring(
+  code: string,
+  opts?: { code?: string; includeAdmins?: boolean; limit?: number }
+): Promise<AdminMonitoringPayload> {
+  const params = new URLSearchParams();
+  if (opts?.code) params.set("code", opts.code);
+  if (opts?.includeAdmins) params.set("includeAdmins", "1");
+  if (typeof opts?.limit === "number") params.set("limit", String(opts.limit));
+  const qs = params.toString();
+  const res = await tryApiFetch(`/api/admin/monitoring${qs ? `?${qs}` : ""}`, {
+    headers: { "x-access-key": code },
+    cache: "no-store",
+  });
+  return assertApiOk(
+    res,
+    "Не удалось загрузить статистику учеников"
+  ) as unknown as AdminMonitoringPayload;
 }

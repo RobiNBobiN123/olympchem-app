@@ -48,6 +48,7 @@ import {
 
 interface KeyManagerProps {
   accessKey: string;
+  onInspectKey?: (code: string) => void;
 }
 
 const PRESET_ORDER: Exclude<SubscriptionPresetId, "custom">[] = [
@@ -297,8 +298,9 @@ function AccessConfigEditor({
   );
 }
 
-export function KeyManager({ accessKey }: KeyManagerProps) {
+export function KeyManager({ accessKey, onInspectKey }: KeyManagerProps) {
   const [keys, setKeys] = useState<AccessKeyRecord[]>([]);
+  const [expandedDevices, setExpandedDevices] = useState<Record<string, boolean>>({});
   const [onlineCount, setOnlineCount] = useState(0);
   const [curriculumVersion, setCurriculumVersion] = useState<string>("");
   const [loading, setLoading] = useState(true);
@@ -814,7 +816,7 @@ export function KeyManager({ accessKey }: KeyManagerProps) {
 
                   {devices.length > 0 ? (
                     <div className="km-device-list">
-                      {devices.slice(0, 5).map((dev) => (
+                      {(expandedDevices[rec.code] ? devices : devices.slice(0, 5)).map((dev) => (
                         <div key={dev.deviceId} className="km-device-row">
                           <span className={`km-online-dot ${dev.isOnline ? "is-live" : ""}`} />
                           <span className="km-device-name">{dev.displayName}</span>
@@ -823,10 +825,35 @@ export function KeyManager({ accessKey }: KeyManagerProps) {
                           )}
                           {dev.ip && <span className="km-device-chip">{dev.ip}</span>}
                           <span className="km-device-time">{formatRelativeTime(dev.lastSeenAt)}</span>
+                          {expandedDevices[rec.code] && (dev.progressSummary || dev.currentActivity) && (
+                            <div className="km-device-sub">
+                              {dev.currentActivity && <span>{dev.currentActivity}</span>}
+                              {dev.progressSummary && (
+                                <span>
+                                  {dev.currentActivity ? " · " : ""}
+                                  ш:{dev.progressSummary.completedSteps} · б:{dev.progressSummary.solvedQuick} · р:{dev.progressSummary.solvedReal}
+                                  {(dev.todayActions ?? 0) > 0 ? ` · сегодня:${dev.todayActions}` : ""}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ))}
                       {devices.length > 5 && (
-                        <div className="km-device-more">Ещё устройств: +{devices.length - 5}</div>
+                        <button
+                          type="button"
+                          className="km-device-more-btn"
+                          onClick={() =>
+                            setExpandedDevices((prev) => ({
+                              ...prev,
+                              [rec.code]: !prev[rec.code],
+                            }))
+                          }
+                        >
+                          {expandedDevices[rec.code]
+                            ? "Свернуть список"
+                            : `Показать всех (${devices.length})`}
+                        </button>
                       )}
                     </div>
                   ) : (
@@ -842,6 +869,15 @@ export function KeyManager({ accessKey }: KeyManagerProps) {
                   )}
 
                   <div className="km-item-actions">
+                    {onInspectKey && (
+                      <button
+                        type="button"
+                        className="mini-chip-btn is-primary"
+                        onClick={() => onInspectKey(rec.code)}
+                      >
+                        <span>Наблюдение</span>
+                      </button>
+                    )}
                     {isRoot ? (
                       <span className="km-protected">Защищённый ключ первоадмина</span>
                     ) : (

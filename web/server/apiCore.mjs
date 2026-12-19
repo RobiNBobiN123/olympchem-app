@@ -15,6 +15,7 @@ const SERVER_DATA_DIR = process.env.SERVER_DATA_DIR
 
 const KEYS_FILE = path.join(DATA_STORE_DIR, "auth_keys.json");
 const PRESENCE_FILE = path.join(DATA_STORE_DIR, "presence.json");
+const ACTIVITY_LOG_FILE = path.join(DATA_STORE_DIR, "activity_log.json");
 const SUPPORT_CHATS_FILE = path.join(DATA_STORE_DIR, "support_chats.json");
 const AI_CONFIG_FILE = path.join(DATA_STORE_DIR, "ai_config.json");
 const AI_USAGE_FILE = path.join(DATA_STORE_DIR, "ai_usage.json");
@@ -40,7 +41,7 @@ const ONLINE_TTL_MS = 2 * 60 * 1000; // 2 minutes
 const MEDIA_TOKEN_TTL_SEC = 30 * 60; // 30 minutes
 const STAT_CHECK_INTERVAL_MS = 5000;
 
-const ALL_TRACK_IDS = ["zero_munic", "vsosh_re", "vsosh_ze", "perechnevye_ze"];
+const ALL_TRACK_IDS = ["zero_munic", "vsosh_re", "vsosh_ze"];
 const ALL_GRADES = ["8", "9", "10", "11"];
 
 const DEFAULT_FULL_ACCESS = {
@@ -187,13 +188,7 @@ function isQuickProblemAllowedServer(pb, access) {
   if (!isGradeAllowedServer(pb.gradeLevel, access)) return false;
   const tr = pb.trackId || "vsosh_re";
   if (access.allowedTracks.includes(tr)) return true;
-  if (
-    tr === "vsosh_re" &&
-    (access.allowedTracks.includes("vsosh_ze") || access.allowedTracks.includes("perechnevye_ze"))
-  ) {
-    return true;
-  }
-  if (tr === "vsosh_ze" && access.allowedTracks.includes("perechnevye_ze")) {
+  if (tr === "vsosh_re" && access.allowedTracks.includes("vsosh_ze")) {
     return true;
   }
   return false;
@@ -205,7 +200,7 @@ function isRealOlympiadAllowedServer(olympiadKey, access) {
   if (olympiadKey === "vsosh_re") return access.allowedTracks.includes("vsosh_re");
   if (olympiadKey === "vsosh_ze") return access.allowedTracks.includes("vsosh_ze");
   if (olympiadKey === "vsesib_ze" || olympiadKey === "mosh_ze") {
-    return access.allowedTracks.includes("perechnevye_ze");
+    return access.allowedTracks.includes("vsosh_ze");
   }
   return false;
 }
@@ -546,10 +541,42 @@ function decodeWatermarkFromText(text, keys) {
 let presenceStore = {}; // code -> entry
 let presenceLoaded = false;
 let presenceSaveTimer = null;
+let activityLog = [];
+let activityLogLoaded = false;
+let activityLogDirty = false;
 const hourlyFetchesMap = new Map(); // code -> Array<{ itemKey, ts }>
+
+const MAX_ACTIVITY_LOG = 1500;
+const MAX_DEVICE_EVENTS = 80;
+const ALLOWED_CLIENT_ACTIVITY_TYPES = new Set([
+  "step_done",
+  "lesson_done",
+  "quick_solved",
+  "real_solved",
+  "answer_wrong",
+  "answer_revealed",
+  "hint_used",
+]);
 
 function todayDateStr() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function loadActivityLog() {
+  if (activityLogLoaded) return activityLog;
+  ensureDir(DATA_STORE_DIR);
+  if (fs.existsSync(ACTIVITY_LOG_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(ACTIVITY_LOG_FILE, "utf8"));
+      if (Array.isArray(parsed)) {
+        activityLog = parsed.slice(-MAX_ACTIVITY_LOG);
+      }
+    } catch {
+      activityLog = [];
+    }
+  }
+  activityLogLoaded = true;
+  return activityLog;
 }
 
 function loadPresenceStore() {
@@ -574,11 +601,20 @@ export function flushPresenceSync() {
     clearTimeout(presenceSaveTimer);
     presenceSaveTimer = null;
   }
-  if (!presenceLoaded) return;
-  try {
-    writeFileAtomic(PRESENCE_FILE, JSON.stringify(presenceStore, null, 2));
-  } catch {
-    // ignore flush error
+  if (presenceLoaded) {
+    try {
+      writeFileAtomic(PRESENCE_FILE, JSON.stringify(presenceStore, null, 2));
+    } catch {
+      // ignore flush error
+    }
+  }
+  if (activityLogLoaded && activityLogDirty) {
+    try {
+      writeFileAtomic(ACTIVITY_LOG_FILE, JSON.stringify(activityLog.slice(-MAX_ACTIVITY_LOG)));
+      activityLogDirty = false;
+    } catch {
+      // ignore flush error
+    }
   }
 }
 
@@ -591,6 +627,77 @@ function schedulePresenceSave() {
   if (typeof presenceSaveTimer.unref === "function") {
     presenceSaveTimer.unref();
   }
+}
+
+function sanitizeProgressSummary(ps) {
+  if (!ps || typeof ps !== "object") return null;
+  return {
+    completedLessons: Math.max(0, Number(ps.completedLessons || 0)),
+    completedSteps: Math.max(0, Number(ps.completedSteps || 0)),
+    solvedQuick: Math.max(0, Number(ps.solvedQuick || 0)),
+    solvedReal: Math.max(0, Number(ps.solvedReal || 0)),
+    masteredTraps: Math.max(0, Number(ps.masteredTraps || 0)),
+  };
+}
+
+function sanitizeProgressDetail(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const completedSteps = {};
+  if (raw.completedSteps && typeof raw.completedSteps === "object" && !Array.isArray(raw.completedSteps)) {
+    const entries = Object.entries(raw.completedSteps).slice(0, 300);
+    for (const [lessonId, arr] of entries) {
+      if (typeof lessonId !== "string" || !lessonId || lessonId.length > 100 || !Array.isArray(arr)) {
+        continue;
+      }
+      const unique = Array.from(
+        new Set(
+          arr
+            .map((v) => Number(v))
+            .filter((n) => Number.isInteger(n) && n >= 0 && n < 200)
+        )
+      )
+        .sort((a, b) => a - b)
+        .slice(0, 40);
+      if (unique.length > 0) {
+        completedSteps[lessonId] = unique;
+      }
+    }
+  }
+  const solvedBankIds = Array.isArray(raw.solvedBankIds)
+    ? Array.from(
+        new Set(
+          raw.solvedBankIds
+            .filter((x) => typeof x === "string" && x.trim().length > 0 && x.length <= 100)
+            .map((x) => x.trim())
+        )
+      ).slice(0, 300)
+    : [];
+  const solvedRealIds = Array.isArray(raw.solvedRealIds)
+    ? Array.from(
+        new Set(
+          raw.solvedRealIds
+            .map((x) => Number(x))
+            .filter((n) => Number.isInteger(n) && n > 0 && n < 100000)
+        )
+      )
+        .sort((a, b) => a - b)
+        .slice(0, 1000)
+    : [];
+  return { completedSteps, solvedBankIds, solvedRealIds };
+}
+
+function deriveSummaryFromDetail(detail, fallback) {
+  if (!detail) return fallback || null;
+  const lessonEntries = Object.values(detail.completedSteps || {});
+  const completedSteps = lessonEntries.reduce((acc, arr) => acc + arr.length, 0);
+  const completedLessons = lessonEntries.filter((arr) => arr.length > 0).length;
+  return {
+    completedLessons,
+    completedSteps,
+    solvedQuick: (detail.solvedBankIds || []).length,
+    solvedReal: (detail.solvedRealIds || []).length,
+    masteredTraps: fallback?.masteredTraps || 0,
+  };
 }
 
 function ensurePresenceEntry(code) {
@@ -633,24 +740,23 @@ function getClientIp(req) {
 
 function recordPresence(code, deviceId, meta = {}) {
   const entry = ensurePresenceEntry(code);
+  const today = todayDateStr();
   const nowIso = new Date().toISOString();
   entry.lastSeenAt = nowIso;
   if (typeof meta.activity === "string" && meta.activity.trim()) {
     entry.currentActivity = meta.activity.trim().slice(0, 140);
   }
-  if (meta.progressSummary && typeof meta.progressSummary === "object") {
-    const ps = meta.progressSummary;
-    entry.progressSummary = {
-      completedLessons: Number(ps.completedLessons || 0),
-      completedSteps: Number(ps.completedSteps || 0),
-      solvedQuick: Number(ps.solvedQuick || 0),
-      solvedReal: Number(ps.solvedReal || 0),
-      masteredTraps: Number(ps.masteredTraps || 0),
-    };
+  const cleanSummary = sanitizeProgressSummary(meta.progressSummary);
+  const cleanDetail = sanitizeProgressDetail(meta.progressDetail);
+  if (cleanSummary) {
+    entry.progressSummary = cleanSummary;
   }
   if (deviceId) {
     const prevDev = entry.devices[deviceId] || {};
+    const devTodayDate = prevDev.todayDate === today ? today : today;
+    const devTodayActions = prevDev.todayDate === today ? Number(prevDev.todayActions || 0) : 0;
     entry.devices[deviceId] = {
+      ...prevDev,
       deviceId,
       displayName:
         typeof meta.displayName === "string" && meta.displayName.trim()
@@ -661,13 +767,103 @@ function recordPresence(code, deviceId, meta = {}) {
           ? meta.deviceLabel.trim().slice(0, 80)
           : prevDev.deviceLabel || "",
       ip: typeof meta.ip === "string" && meta.ip ? meta.ip : prevDev.ip || "",
+      firstSeenAt: prevDev.firstSeenAt || nowIso,
       lastSeenAt: nowIso,
       currentActivity:
         typeof meta.activity === "string" && meta.activity.trim()
           ? meta.activity.trim().slice(0, 140)
           : prevDev.currentActivity || "",
+      progressSummary: cleanSummary || prevDev.progressSummary || null,
+      progressDetail: cleanDetail || prevDev.progressDetail || null,
+      todayDate: devTodayDate,
+      todayActions: devTodayActions,
+      recentEvents: Array.isArray(prevDev.recentEvents) ? prevDev.recentEvents : [],
     };
   }
+  schedulePresenceSave();
+}
+
+function recordActivityEvent(record, deviceId, ev = {}) {
+  if (!record || !record.code) return;
+  const type = typeof ev.type === "string" ? ev.type.trim() : "";
+  const title = typeof ev.title === "string" ? ev.title.trim().slice(0, 160) : "";
+  const detail = typeof ev.detail === "string" ? ev.detail.trim().slice(0, 220) : "";
+  if (!type || !title) return;
+
+  const entry = ensurePresenceEntry(record.code);
+  loadActivityLog();
+  const devKey = deviceId || "unknown";
+  const prevDev = entry.devices[devKey] || { deviceId: devKey, recentEvents: [] };
+  const today = todayDateStr();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const devEvents = Array.isArray(prevDev.recentEvents) ? prevDev.recentEvents : [];
+  const lastEv = devEvents[devEvents.length - 1];
+
+  // Deduplicate consecutive identical nav events within 15s, or nav right after *_open within 8s
+  if (type === "nav" && lastEv) {
+    const dt = nowMs - (Date.parse(lastEv.at || "") || 0);
+    if (lastEv.type === "nav" && lastEv.title === title && dt < 15000) {
+      return;
+    }
+    if (
+      (lastEv.type === "lesson_open" ||
+        lastEv.type === "quick_open" ||
+        lastEv.type === "real_open") &&
+      dt < 8000
+    ) {
+      return;
+    }
+  }
+
+  const displayName =
+    (typeof ev.displayName === "string" && ev.displayName.trim()) ||
+    prevDev.displayName ||
+    resolveChatDisplayName(record, devKey);
+  const deviceLabel =
+    (typeof ev.deviceLabel === "string" && ev.deviceLabel.trim()) ||
+    prevDev.deviceLabel ||
+    "";
+  const ip = (typeof ev.ip === "string" && ev.ip) || prevDev.ip || "";
+
+  const eventObj = {
+    id: `ev-${nowMs}-${crypto.randomBytes(2).toString("hex")}`,
+    at: nowIso,
+    code: record.code,
+    keyLabel: record.label || "",
+    deviceId: devKey,
+    displayName: String(displayName).slice(0, 60),
+    deviceLabel: String(deviceLabel).slice(0, 80),
+    ip: String(ip).slice(0, 64),
+    type,
+    title,
+    ...(detail ? { detail } : {}),
+  };
+
+  activityLog.push(eventObj);
+  if (activityLog.length > MAX_ACTIVITY_LOG) {
+    activityLog = activityLog.slice(-MAX_ACTIVITY_LOG);
+  }
+  activityLogDirty = true;
+
+  const nextDevEvents = [...devEvents, { id: eventObj.id, at: nowIso, type, title, ...(detail ? { detail } : {}) }].slice(
+    -MAX_DEVICE_EVENTS
+  );
+  const prevTodayActions = prevDev.todayDate === today ? Number(prevDev.todayActions || 0) : 0;
+
+  entry.devices[devKey] = {
+    ...prevDev,
+    deviceId: devKey,
+    displayName: eventObj.displayName,
+    deviceLabel: eventObj.deviceLabel,
+    ip: eventObj.ip,
+    firstSeenAt: prevDev.firstSeenAt || nowIso,
+    lastSeenAt: nowIso,
+    todayDate: today,
+    todayActions: prevTodayActions + 1,
+    recentEvents: nextDevEvents,
+  };
   schedulePresenceSave();
 }
 
@@ -725,6 +921,7 @@ function buildPresenceView(record) {
 
   const mergedDevices = [];
   const seenDevIds = new Set();
+  const today = todayDateStr();
   for (const act of activations) {
     seenDevIds.add(act.deviceId);
     const pDev = devicesMap[act.deviceId] || {};
@@ -738,6 +935,8 @@ function buildPresenceView(record) {
       lastSeenAt: seenAt,
       currentActivity: pDev.currentActivity || "",
       isOnline: devOnline,
+      progressSummary: pDev.progressSummary || deriveSummaryFromDetail(pDev.progressDetail, null),
+      todayActions: pDev.todayDate === today ? Number(pDev.todayActions || 0) : 0,
     });
   }
   for (const [devId, pDev] of Object.entries(devicesMap)) {
@@ -751,6 +950,8 @@ function buildPresenceView(record) {
       lastSeenAt: pDev.lastSeenAt || null,
       currentActivity: pDev.currentActivity || "",
       isOnline: devOnline,
+      progressSummary: pDev.progressSummary || deriveSummaryFromDetail(pDev.progressDetail, null),
+      todayActions: pDev.todayDate === today ? Number(pDev.todayActions || 0) : 0,
     });
   }
   mergedDevices.sort((a, b) => Date.parse(b.lastSeenAt || 0) - Date.parse(a.lastSeenAt || 0));
@@ -2016,6 +2217,13 @@ export function createApiMiddleware() {
           ip,
           activity: "Вход в приложение",
         });
+        recordActivityEvent(record, deviceId, {
+          displayName: fallbackName,
+          deviceLabel,
+          ip,
+          type: "login",
+          title: "Вход в приложение",
+        });
 
         sendJson(req, res, 200, {
           ok: true,
@@ -2071,12 +2279,29 @@ export function createApiMiddleware() {
 
         const body = await readJsonBody(req);
         const ip = getClientIp(req);
-        recordPresence(auth.record.code, auth.deviceId || getHeaderDeviceId(req), {
+        const devId = auth.deviceId || getHeaderDeviceId(req);
+        const nextActivity = typeof body.activity === "string" ? body.activity.trim().slice(0, 140) : "";
+        const prevDevActivity =
+          devId && ensurePresenceEntry(auth.record.code).devices?.[devId]?.currentActivity
+            ? ensurePresenceEntry(auth.record.code).devices[devId].currentActivity
+            : "";
+        recordPresence(auth.record.code, devId, {
+          displayName: typeof body.displayName === "string" ? body.displayName : undefined,
           deviceLabel: typeof body.deviceLabel === "string" ? body.deviceLabel : undefined,
           ip,
-          activity: typeof body.activity === "string" ? body.activity : undefined,
+          activity: nextActivity || undefined,
           progressSummary: body.progressSummary,
+          progressDetail: body.progressDetail,
         });
+        if (nextActivity && nextActivity !== prevDevActivity) {
+          recordActivityEvent(auth.record, devId, {
+            displayName: typeof body.displayName === "string" ? body.displayName : undefined,
+            deviceLabel: typeof body.deviceLabel === "string" ? body.deviceLabel : undefined,
+            ip,
+            type: "nav",
+            title: nextActivity,
+          });
+        }
 
         const chatsStore = loadSupportChats();
         const isAdminRole = auth.record.role === "root_admin" || auth.record.role === "admin";
@@ -2102,6 +2327,62 @@ export function createApiMiddleware() {
           unreadAdminChats,
           unreadUserChats,
         });
+        return;
+      }
+
+      // Client-side learning activity event logging (steps, solved problems, mistakes, hints)
+      if (method === "POST" && pathname === "/api/activity/event") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const body = await readJsonBody(req);
+        const type = typeof body.type === "string" ? body.type.trim() : "";
+        if (!ALLOWED_CLIENT_ACTIVITY_TYPES.has(type)) {
+          sendJson(req, res, 400, { ok: false, error: "Неподдерживаемый тип события" });
+          return;
+        }
+        const ip = getClientIp(req);
+        const devId = auth.deviceId || getHeaderDeviceId(req);
+        const displayName = typeof body.displayName === "string" ? body.displayName : undefined;
+        const deviceLabel = typeof body.deviceLabel === "string" ? body.deviceLabel : undefined;
+
+        if (body.progressSummary || body.progressDetail || displayName || deviceLabel) {
+          recordPresence(auth.record.code, devId, {
+            displayName,
+            deviceLabel,
+            ip,
+            progressSummary: body.progressSummary,
+            progressDetail: body.progressDetail,
+          });
+        }
+
+        let title = typeof body.title === "string" ? body.title.trim() : "";
+        if (!title) {
+          if (body.lessonId && lessonMap.has(body.lessonId)) {
+            title = lessonMap.get(body.lessonId).lesson.title;
+          } else if (body.problemId && quickProblemMap.has(body.problemId)) {
+            title = quickProblemMap.get(body.problemId).title;
+          } else if (body.realProblemId && realProblemMap.has(Number(body.realProblemId))) {
+            const rp = realProblemMap.get(Number(body.realProblemId));
+            title = `#${rp.id} · ${rp.title}`;
+          } else {
+            title = "Учебное действие";
+          }
+        }
+        const detail = typeof body.detail === "string" ? body.detail.trim() : "";
+
+        recordActivityEvent(auth.record, devId, {
+          displayName,
+          deviceLabel,
+          ip,
+          type,
+          title,
+          detail,
+        });
+
+        sendJson(req, res, 200, { ok: true });
         return;
       }
 
@@ -2356,6 +2637,14 @@ export function createApiMiddleware() {
 
         chats[auth.record.code] = thread;
         saveSupportChats(chats);
+
+        recordActivityEvent(auth.record, auth.deviceId || getHeaderDeviceId(req), {
+          displayName: senderName,
+          ip: getClientIp(req),
+          type: "chat_msg",
+          title: context ? `Чат (${context.slice(0, 60)})` : "Сообщение в ИИ-чат",
+          detail: text.slice(0, 110),
+        });
 
         const nextQuota = isAdminUser
           ? {
@@ -2748,9 +3037,15 @@ export function createApiMiddleware() {
 
         const payloadLesson =
           auth.record.role === "user" ? watermarkLesson(lesson, auth.record.code) : lesson;
+        const reqIp = getClientIp(req);
         recordPresence(auth.record.code, auth.deviceId, {
-          ip: getClientIp(req),
+          ip: reqIp,
           activity: `Модуль: ${lesson.title}`,
+        });
+        recordActivityEvent(auth.record, auth.deviceId, {
+          ip: reqIp,
+          type: "lesson_open",
+          title: lesson.title,
         });
 
         sendJson(req, res, 200, {
@@ -2791,9 +3086,15 @@ export function createApiMiddleware() {
 
         const payloadProblem =
           auth.record.role === "user" ? watermarkQuickProblem(pb, auth.record.code) : pb;
+        const reqIp = getClientIp(req);
         recordPresence(auth.record.code, auth.deviceId, {
-          ip: getClientIp(req),
+          ip: reqIp,
           activity: `Быстрая задача: ${pb.title}`,
+        });
+        recordActivityEvent(auth.record, auth.deviceId, {
+          ip: reqIp,
+          type: "quick_open",
+          title: pb.title,
         });
 
         sendJson(req, res, 200, {
@@ -2899,9 +3200,15 @@ export function createApiMiddleware() {
         const payloadProblem =
           auth.record.role === "user" ? watermarkRealProblem(signed, auth.record.code) : signed;
 
+        const reqIp = getClientIp(req);
         recordPresence(auth.record.code, auth.deviceId, {
-          ip: getClientIp(req),
+          ip: reqIp,
           activity: `Реальная #${rp.id}: ${rp.title}`,
+        });
+        recordActivityEvent(auth.record, auth.deviceId, {
+          ip: reqIp,
+          type: "real_open",
+          title: `#${rp.id} · ${rp.title}`,
         });
 
         sendJson(req, res, 200, {
@@ -2956,6 +3263,204 @@ export function createApiMiddleware() {
           ok: true,
           version: curriculumVersion,
           traps: curriculumCache?.trapsDeck || [],
+        });
+        return;
+      }
+
+      // Detailed student monitoring (admin only; read-only for future teacher role)
+      if (pathname === "/api/admin/monitoring" && method === "GET") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        if (!requireAdmin(req, res, keys)) return;
+
+        const filterCode = (url.searchParams.get("code") || "").trim().toUpperCase();
+        const includeAdmins = url.searchParams.get("includeAdmins") === "1";
+        const limit = Math.min(400, Math.max(10, Number(url.searchParams.get("limit") || 150)));
+        const now = Date.now();
+        const today = todayDateStr();
+
+        const trackTitleMap = new Map();
+        const secNameMap = new Map();
+        if (Array.isArray(curriculumCache?.tracks)) {
+          for (const tr of curriculumCache.tracks) {
+            trackTitleMap.set(tr.id, tr.shortSuffix || tr.title || tr.id);
+            for (const sec of tr.sections || []) {
+              secNameMap.set(`${tr.id}:${sec.id}`, sec.shortName || sec.headerTitle || sec.id);
+            }
+          }
+        }
+
+        const adminCodeSet = new Set(
+          keys.filter((k) => k.role === "root_admin" || k.role === "admin").map((k) => k.code)
+        );
+
+        const students = [];
+        const keyOptions = [];
+
+        for (const rec of keys) {
+          const isAdminRec = rec.role === "root_admin" || rec.role === "admin";
+          const entry = ensurePresenceEntry(rec.code);
+          const devicesMap = entry.devices || {};
+          const activations = Array.isArray(rec.activations) ? rec.activations : [];
+
+          const devIds = new Map();
+          for (const act of activations) {
+            if (!act?.deviceId) continue;
+            devIds.set(act.deviceId, act);
+          }
+          for (const devId of Object.keys(devicesMap)) {
+            if (!devIds.has(devId)) {
+              devIds.set(devId, null);
+            }
+          }
+
+          let keyOnline = 0;
+          for (const [devId, act] of devIds.entries()) {
+            const pDev = devicesMap[devId] || {};
+            const seenAt = pDev.lastSeenAt || act?.at || null;
+            const isOnline = seenAt ? now - Date.parse(seenAt) < ONLINE_TTL_MS : false;
+            if (isOnline) keyOnline += 1;
+
+            if (filterCode && rec.code !== filterCode) continue;
+            if (!includeAdmins && isAdminRec) continue;
+
+            const detail = pDev.progressDetail || null;
+            const modules = [];
+            if (detail && detail.completedSteps) {
+              for (const [lessonId, stepsArr] of Object.entries(detail.completedSteps)) {
+                const lInfo = lessonMap.get(lessonId);
+                const doneSteps = Array.isArray(stepsArr) ? stepsArr.length : 0;
+                if (doneSteps <= 0) continue;
+                const totalSteps = lInfo
+                  ? Math.max(doneSteps, Number(lInfo.lesson.steps?.length || lInfo.lesson.stepCount || doneSteps))
+                  : doneSteps;
+                const pct = Math.min(100, Math.round((doneSteps / Math.max(1, totalSteps)) * 100));
+                modules.push({
+                  lessonId,
+                  title: lInfo?.lesson.title || lessonId,
+                  trackId: lInfo?.trackId || "",
+                  trackTitle: lInfo ? trackTitleMap.get(lInfo.trackId) || lInfo.trackId : "",
+                  sectionId: lInfo?.sectionId || "",
+                  sectionName: lInfo
+                    ? secNameMap.get(`${lInfo.trackId}:${lInfo.sectionId}`) || lInfo.sectionId
+                    : "",
+                  doneSteps,
+                  totalSteps,
+                  pct,
+                  isCompleted: doneSteps >= totalSteps,
+                });
+              }
+              modules.sort((a, b) => {
+                if (a.isCompleted !== b.isCompleted) return a.isCompleted ? -1 : 1;
+                if (b.pct !== a.pct) return b.pct - a.pct;
+                return b.doneSteps - a.doneSteps;
+              });
+            }
+
+            const solvedQuickList = (detail?.solvedBankIds || []).map((id) => {
+              const pb = quickProblemMap.get(id);
+              return {
+                id,
+                title: pb?.title || id,
+                section: pb?.section || "",
+                difficulty: Number(pb?.difficulty || 0),
+              };
+            });
+
+            const solvedRealList = (detail?.solvedRealIds || []).map((id) => {
+              const rp = realProblemMap.get(Number(id));
+              return {
+                id: Number(id),
+                title: rp?.title || `Задача #${id}`,
+                olympiad: rp?.olympiad || "",
+                year: Number(rp?.year || 0),
+                grade: Number(rp?.grade || 0),
+              };
+            });
+
+            const recentEvents = Array.isArray(pDev.recentEvents)
+              ? pDev.recentEvents.slice(-60).reverse()
+              : [];
+            const summaryObj =
+              deriveSummaryFromDetail(detail, pDev.progressSummary) ||
+              pDev.progressSummary || {
+                completedLessons: 0,
+                completedSteps: 0,
+                solvedQuick: 0,
+                solvedReal: 0,
+                masteredTraps: 0,
+              };
+
+            students.push({
+              code: rec.code,
+              keyLabel: rec.label || "",
+              role: rec.role,
+              deviceId: devId,
+              displayName: pDev.displayName || act?.displayName || rec.label || "Участник",
+              deviceLabel: pDev.deviceLabel || act?.deviceLabel || "",
+              ip: pDev.ip || act?.ip || "",
+              firstSeenAt: pDev.firstSeenAt || act?.at || null,
+              lastSeenAt: seenAt,
+              isOnline,
+              activeToday: Boolean(seenAt && seenAt.slice(0, 10) === today),
+              todayActions: pDev.todayDate === today ? Number(pDev.todayActions || 0) : 0,
+              currentActivity: pDev.currentActivity || "",
+              progressSummary: summaryObj,
+              modules,
+              solvedQuickList,
+              solvedRealList,
+              recentEvents,
+            });
+          }
+
+          if (includeAdmins || !isAdminRec) {
+            keyOptions.push({
+              code: rec.code,
+              label: rec.label || "",
+              role: rec.role,
+              deviceCount: devIds.size,
+              onlineCount: keyOnline,
+            });
+          }
+        }
+
+        students.sort((a, b) => {
+          if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+          return (Date.parse(b.lastSeenAt || "") || 0) - (Date.parse(a.lastSeenAt || "") || 0);
+        });
+
+        loadActivityLog();
+        const filteredFeed = [];
+        for (let i = activityLog.length - 1; i >= 0 && filteredFeed.length < limit; i--) {
+          const ev = activityLog[i];
+          if (!ev) continue;
+          if (filterCode && ev.code !== filterCode) continue;
+          if (!includeAdmins && adminCodeSet.has(ev.code)) continue;
+          filteredFeed.push(ev);
+        }
+
+        const eventsToday = activityLog.reduce(
+          (acc, ev) => {
+            if (!ev || !ev.at || ev.at.slice(0, 10) !== today) return acc;
+            if (filterCode && ev.code !== filterCode) return acc;
+            if (!includeAdmins && adminCodeSet.has(ev.code)) return acc;
+            return acc + 1;
+          },
+          0
+        );
+
+        sendJson(req, res, 200, {
+          ok: true,
+          serverTime: new Date().toISOString(),
+          summary: {
+            totalStudents: students.length,
+            onlineStudents: students.filter((s) => s.isOnline).length,
+            activeToday: students.filter((s) => s.activeToday).length,
+            eventsToday,
+          },
+          keys: keyOptions,
+          students,
+          liveFeed: filteredFeed,
         });
         return;
       }

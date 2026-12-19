@@ -11,7 +11,6 @@ export const ALL_TRACK_OPTIONS: { id: string; label: string; short: string }[] =
   { id: "zero_munic", label: "0 → Муник", short: "0→МЭ" },
   { id: "vsosh_re", label: "ВсОШ РЭ (Муник → Рег)", short: "РЭ" },
   { id: "vsosh_ze", label: "ВсОШ ЗЭ (Рег → Закл)", short: "ЗЭ" },
-  { id: "perechnevye_ze", label: "Всесиб и МОШ (БВИ)", short: "Всесиб/МОШ" },
 ];
 
 export const ALL_GRADES: AllowedGrade[] = ["8", "9", "10", "11"];
@@ -64,7 +63,7 @@ export const SUBSCRIPTION_PRESETS: Record<
     badge: "РЭ→ЗЭ",
     config: {
       presetId: "re_ze",
-      allowedTracks: ["vsosh_ze", "perechnevye_ze"],
+      allowedTracks: ["vsosh_ze"],
       allowedGrades: ["8", "9", "10", "11"],
       bankQuick: false,
       bankReal: true,
@@ -78,7 +77,7 @@ export const SUBSCRIPTION_PRESETS: Record<
     badge: "М→ЗЭ",
     config: {
       presetId: "munic_ze",
-      allowedTracks: ["vsosh_re", "vsosh_ze", "perechnevye_ze"],
+      allowedTracks: ["vsosh_re", "vsosh_ze"],
       allowedGrades: ["8", "9", "10", "11"],
       bankQuick: true,
       bankReal: true,
@@ -183,13 +182,7 @@ export function isQuickProblemAllowed(
   const tr = pbTrackId ?? "vsosh_re";
   if (access.allowedTracks.includes(tr)) return true;
   // Re/Ze buyers with bankQuick enabled can still train RЭ quick tasks
-  if (
-    tr === "vsosh_re" &&
-    (access.allowedTracks.includes("vsosh_ze") || access.allowedTracks.includes("perechnevye_ze"))
-  ) {
-    return true;
-  }
-  if (tr === "vsosh_ze" && access.allowedTracks.includes("perechnevye_ze")) {
+  if (tr === "vsosh_re" && access.allowedTracks.includes("vsosh_ze")) {
     return true;
   }
   return false;
@@ -204,7 +197,7 @@ export function isRealOlympiadAllowed(
   if (olympiadKey === "vsosh_re") return access.allowedTracks.includes("vsosh_re");
   if (olympiadKey === "vsosh_ze") return access.allowedTracks.includes("vsosh_ze");
   if (olympiadKey === "vsesib_ze" || olympiadKey === "mosh_ze") {
-    return access.allowedTracks.includes("perechnevye_ze");
+    return access.allowedTracks.includes("vsosh_ze");
   }
   return false;
 }

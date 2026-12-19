@@ -39,6 +39,12 @@ interface LessonModalProps {
     stepTitle: string;
     testOutMode: boolean;
   }) => void;
+  onExerciseEvent?: (ev: {
+    type: "answer_wrong" | "answer_revealed" | "hint_used";
+    stepIndex: number;
+    stepTitle: string;
+    detail?: string;
+  }) => void;
   onOpenChat?: () => void;
   chatUnreadCount?: number;
   onClose: () => void;
@@ -68,6 +74,7 @@ export function LessonModal({
   onCompleteStep,
   onCompleteAllSteps,
   onStepChange,
+  onExerciseEvent,
   onOpenChat,
   chatUnreadCount = 0,
   onClose,
@@ -221,9 +228,23 @@ export function LessonModal({
       if (isCorrect && testOutPos === testOutIndices.length - 1) {
         onCompleteAllSteps?.(lesson.id, totalSteps);
         setTestOutPassed(true);
+      } else if (!isCorrect && !previewMode) {
+        onExerciseEvent?.({
+          type: "answer_wrong",
+          stepIndex: activeRealIdx,
+          stepTitle: activeStep.title || "",
+          detail: scoreDetail || "Зачёт",
+        });
       }
     } else if (isCorrect && !previewMode) {
       onCompleteStep(lesson.id, stepIdx);
+    } else if (!isCorrect && !previewMode) {
+      onExerciseEvent?.({
+        type: "answer_wrong",
+        stepIndex: activeRealIdx,
+        stepTitle: activeStep.title || "",
+        detail: scoreDetail,
+      });
     }
     requestAnimationFrame(() => {
       feedbackRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -443,9 +464,17 @@ export function LessonModal({
                 <button
                   type="button"
                   className="hint-toggle"
-                  onClick={() =>
-                    setHintOpen((p) => ({ ...p, [activeRealIdx]: !p[activeRealIdx] }))
-                  }
+                  onClick={() => {
+                    const willOpen = !hintOpen[activeRealIdx];
+                    setHintOpen((p) => ({ ...p, [activeRealIdx]: willOpen }));
+                    if (willOpen && !previewMode) {
+                      onExerciseEvent?.({
+                        type: "hint_used",
+                        stepIndex: activeRealIdx,
+                        stepTitle: activeStep.title || "",
+                      });
+                    }
+                  }}
                 >
                   <HelpCircle size={15} />
                   <span>{hintOpen[activeRealIdx] ? "Скрыть подсказку" : "Подсказка"}</span>
@@ -600,7 +629,16 @@ export function LessonModal({
                         type="button"
                         className="reveal-pill"
                         data-testid="reveal-answer-btn"
-                        onClick={() => setCurrAnswer({ revealed: true })}
+                        onClick={() => {
+                          setCurrAnswer({ revealed: true });
+                          if (!previewMode) {
+                            onExerciseEvent?.({
+                              type: "answer_revealed",
+                              stepIndex: activeRealIdx,
+                              stepTitle: activeStep.title || "",
+                            });
+                          }
+                        }}
                       >
                         <Eye size={13} />
                         <span>Показать правильный ответ</span>
