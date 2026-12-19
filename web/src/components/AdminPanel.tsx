@@ -48,7 +48,7 @@ interface AdminPanelProps {
   onUnreadAdminChatsChange?: (n: number) => void;
   onUpdateCurriculum: (next: CurriculumDataset) => void;
   onSaveCourse: () => Promise<void>;
-  onPreviewLesson: (lesson: Lesson) => void;
+  onPreviewLesson: (lesson: Lesson, stepIndex?: number) => void;
 }
 
 function MiniStepIcon({ icon }: { icon: LessonStep["icon"] }) {
@@ -112,6 +112,7 @@ export function AdminPanel({
 }: AdminPanelProps) {
   const [subTab, setSubTab] = useState<"monitor" | "courses" | "bank" | "keys" | "chats">("courses");
   const [monitorKeyFilter, setMonitorKeyFilter] = useState<string>("");
+  const [chatThreadFilter, setChatThreadFilter] = useState<string>("");
   const [trackId, setTrackId] = useState<string>(curriculum.tracks[0]?.id ?? "vsosh_re");
   const [sectionId, setSectionId] = useState<SectionId>(
     curriculum.tracks[0]?.sections[0]?.id ?? "inorganic"
@@ -434,9 +435,22 @@ export function AdminPanel({
       {importMsg && <div className="admin-info-banner">{importMsg}</div>}
 
       {subTab === "monitor" ? (
-        <StudentMonitor accessKey={session.code} initialKeyFilter={monitorKeyFilter} />
+        <StudentMonitor
+          accessKey={session.code}
+          curriculum={curriculum}
+          initialKeyFilter={monitorKeyFilter}
+          onPreviewLesson={onPreviewLesson}
+          onOpenChatForCode={(code) => {
+            setChatThreadFilter(code);
+            setSubTab("chats");
+          }}
+        />
       ) : subTab === "chats" ? (
-        <AdminChatPanel session={session} onUnreadTotalChange={onUnreadAdminChatsChange} />
+        <AdminChatPanel
+          session={session}
+          initialThreadCode={chatThreadFilter || undefined}
+          onUnreadTotalChange={onUnreadAdminChatsChange}
+        />
       ) : subTab === "keys" ? (
         <KeyManager
           accessKey={session.code}

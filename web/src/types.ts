@@ -501,6 +501,10 @@ export interface ActivityEventRecord {
   type: ActivityEventType | string;
   title: string;
   detail?: string;
+  lessonId?: string;
+  stepIndex?: number;
+  problemId?: string;
+  realProblemId?: number;
 }
 
 export interface MonitoringModuleProgress {

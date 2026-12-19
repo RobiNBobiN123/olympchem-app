@@ -30,6 +30,7 @@ import { TheoryBlocks } from "./TheoryBlocks";
 interface LessonModalProps {
   lesson: Lesson;
   initialCompletedSteps: number[];
+  initialStepIndex?: number;
   previewMode?: boolean;
   onCompleteStep: (lessonId: string, stepIndex: number) => void;
   onCompleteAllSteps?: (lessonId: string, totalSteps: number) => void;
@@ -70,6 +71,7 @@ function StepIcon({ icon }: { icon: LessonStep["icon"] }) {
 export function LessonModal({
   lesson,
   initialCompletedSteps,
+  initialStepIndex,
   previewMode = false,
   onCompleteStep,
   onCompleteAllSteps,
@@ -82,6 +84,9 @@ export function LessonModal({
   const totalSteps = lesson.steps.length;
 
   const [stepIdx, setStepIdx] = useState<number>(() => {
+    if (typeof initialStepIndex === "number" && Number.isInteger(initialStepIndex) && totalSteps > 0) {
+      return Math.max(0, Math.min(totalSteps - 1, initialStepIndex));
+    }
     if (previewMode || totalSteps === 0) return 0;
     const doneSet = new Set(initialCompletedSteps);
     // If module is 100% completed, start on Step 0 so user can review from the start

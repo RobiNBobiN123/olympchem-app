@@ -30,6 +30,7 @@ import { ChatRichText } from "./ChatRichText";
 
 export interface AdminChatPanelProps {
   session: AuthSession;
+  initialThreadCode?: string;
   onUnreadTotalChange?: (n: number) => void;
 }
 
@@ -69,10 +70,20 @@ function sumUnread(list: SupportChatThread[]): number {
   return list.reduce((acc, t) => acc + Math.max(0, Number(t.unreadByAdmin) || 0), 0);
 }
 
-export function AdminChatPanel({ session, onUnreadTotalChange }: AdminChatPanelProps) {
+export function AdminChatPanel({
+  session,
+  initialThreadCode,
+  onUnreadTotalChange,
+}: AdminChatPanelProps) {
   const [threads, setThreads] = useState<SupportChatThread[]>([]);
   const [mode, setMode] = useState<"human" | "deepseek">("human");
-  const [activeCode, setActiveCode] = useState<string | null>(null);
+  const [activeCode, setActiveCode] = useState<string | null>(initialThreadCode || null);
+
+  useEffect(() => {
+    if (initialThreadCode) {
+      setActiveCode(initialThreadCode);
+    }
+  }, [initialThreadCode]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [draft, setDraft] = useState("");

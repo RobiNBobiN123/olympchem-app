@@ -827,6 +827,25 @@ function recordActivityEvent(record, deviceId, ev = {}) {
     "";
   const ip = (typeof ev.ip === "string" && ev.ip) || prevDev.ip || "";
 
+  const lessonId =
+    typeof ev.lessonId === "string" && ev.lessonId.trim() ? ev.lessonId.trim().slice(0, 100) : "";
+  const stepIndex =
+    typeof ev.stepIndex === "number" && Number.isInteger(ev.stepIndex) && ev.stepIndex >= 0
+      ? ev.stepIndex
+      : undefined;
+  const problemId =
+    typeof ev.problemId === "string" && ev.problemId.trim() ? ev.problemId.trim().slice(0, 100) : "";
+  const realProblemId =
+    typeof ev.realProblemId === "number" && Number.isInteger(ev.realProblemId) && ev.realProblemId > 0
+      ? ev.realProblemId
+      : undefined;
+  const targetMeta = {
+    ...(lessonId ? { lessonId } : {}),
+    ...(stepIndex !== undefined ? { stepIndex } : {}),
+    ...(problemId ? { problemId } : {}),
+    ...(realProblemId !== undefined ? { realProblemId } : {}),
+  };
+
   const eventObj = {
     id: `ev-${nowMs}-${crypto.randomBytes(2).toString("hex")}`,
     at: nowIso,
@@ -839,6 +858,7 @@ function recordActivityEvent(record, deviceId, ev = {}) {
     type,
     title,
     ...(detail ? { detail } : {}),
+    ...targetMeta,
   };
 
   activityLog.push(eventObj);
@@ -847,9 +867,10 @@ function recordActivityEvent(record, deviceId, ev = {}) {
   }
   activityLogDirty = true;
 
-  const nextDevEvents = [...devEvents, { id: eventObj.id, at: nowIso, type, title, ...(detail ? { detail } : {}) }].slice(
-    -MAX_DEVICE_EVENTS
-  );
+  const nextDevEvents = [
+    ...devEvents,
+    { id: eventObj.id, at: nowIso, type, title, ...(detail ? { detail } : {}), ...targetMeta },
+  ].slice(-MAX_DEVICE_EVENTS);
   const prevTodayActions = prevDev.todayDate === today ? Number(prevDev.todayActions || 0) : 0;
 
   entry.devices[devKey] = {
@@ -2380,6 +2401,10 @@ export function createApiMiddleware() {
           type,
           title,
           detail,
+          lessonId: typeof body.lessonId === "string" ? body.lessonId : undefined,
+          stepIndex: typeof body.stepIndex === "number" ? body.stepIndex : undefined,
+          problemId: typeof body.problemId === "string" ? body.problemId : undefined,
+          realProblemId: typeof body.realProblemId === "number" ? body.realProblemId : undefined,
         });
 
         sendJson(req, res, 200, { ok: true });
@@ -2644,6 +2669,10 @@ export function createApiMiddleware() {
           type: "chat_msg",
           title: context ? `Чат (${context.slice(0, 60)})` : "Сообщение в ИИ-чат",
           detail: text.slice(0, 110),
+          lessonId: contextMeta?.lessonId,
+          stepIndex: contextMeta?.stepIndex,
+          problemId: contextMeta?.problemId,
+          realProblemId: contextMeta?.realProblemId,
         });
 
         const nextQuota = isAdminUser
@@ -3046,6 +3075,7 @@ export function createApiMiddleware() {
           ip: reqIp,
           type: "lesson_open",
           title: lesson.title,
+          lessonId: lesson.id,
         });
 
         sendJson(req, res, 200, {
@@ -3095,6 +3125,7 @@ export function createApiMiddleware() {
           ip: reqIp,
           type: "quick_open",
           title: pb.title,
+          problemId: pb.id,
         });
 
         sendJson(req, res, 200, {
@@ -3209,6 +3240,7 @@ export function createApiMiddleware() {
           ip: reqIp,
           type: "real_open",
           title: `#${rp.id} · ${rp.title}`,
+          realProblemId: Number(rp.id),
         });
 
         sendJson(req, res, 200, {
@@ -3381,9 +3413,11 @@ export function createApiMiddleware() {
             const recentEvents = Array.isArray(pDev.recentEvents)
               ? pDev.recentEvents.slice(-60).reverse()
               : [];
+            const fallbackSummary =
+              pDev.progressSummary || (devIds.size === 1 ? entry.progressSummary : null);
             const summaryObj =
-              deriveSummaryFromDetail(detail, pDev.progressSummary) ||
-              pDev.progressSummary || {
+              deriveSummaryFromDetail(detail, fallbackSummary) ||
+              fallbackSummary || {
                 completedLessons: 0,
                 completedSteps: 0,
                 solvedQuick: 0,

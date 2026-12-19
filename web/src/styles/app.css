@@ -7095,3 +7095,127 @@ html[data-theme="dark"] .mon-ev-icon.is-info { background: rgba(14, 165, 233, 0.
 html[data-theme="dark"] .mon-ev-icon.is-blue { background: rgba(59, 130, 246, 0.2); color: #93C5FD; }
 html[data-theme="dark"] .mon-ev-icon.is-purple { background: rgba(168, 85, 247, 0.2); color: #D8B4FE; }
 html[data-theme="dark"] .mon-ev-icon.is-neutral { background: #1E293B; color: #CBD5E1; }
+
+.mon-clickable {
+  width: 100%;
+  border: 1px solid transparent;
+  text-align: left;
+  cursor: pointer;
+  align-items: center;
+  justify-content: space-between;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.mon-clickable:hover {
+  border-color: var(--sec-accent);
+}
+
+.mon-live-line-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.mon-clickable-row {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  text-align: left;
+  padding: 6px 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: inherit;
+  transition: background-color 120ms ease;
+}
+
+.mon-clickable-row:last-child {
+  border-bottom: none;
+}
+
+.mon-clickable-row:hover {
+  background: var(--surface-subtle);
+}
+
+.mon-row-chevron {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  margin-left: auto;
+}
+
+.mon-ev-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mon-ev-title-btn:hover {
+  color: var(--sec-ink);
+  text-decoration: underline;
+}
+
+.mon-ev-ext-icon {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.mon-ev-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.mon-open-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.mon-open-pill:hover {
+  border-color: var(--sec-accent);
+  background: var(--sec-soft);
+  color: var(--sec-ink);
+}
+
+.mon-open-pill.is-chat {
+  background: #F3E8FF;
+  border-color: #D8B4FE;
+  color: #6B21A8;
+}
+
+html[data-theme="dark"] .mon-open-pill {
+  background: #0F172A;
+  border-color: var(--border);
+  color: #E2E8F0;
+}
+
+html[data-theme="dark"] .mon-open-pill:hover {
+  border-color: var(--sec-accent);
+  background: var(--sec-soft);
+  color: var(--sec-ink);
+}
+
+html[data-theme="dark"] .mon-open-pill.is-chat {
+  background: rgba(168, 85, 247, 0.2);
+  border-color: rgba(192, 132, 252, 0.45);
+  color: #E9D5FF;
+}

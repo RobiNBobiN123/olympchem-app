@@ -96,6 +96,7 @@ export function App() {
   const [activeBankProblem, setActiveBankProblem] = useState<BankProblem | null>(null);
   const [loadingQuickId, setLoadingQuickId] = useState<string | null>(null);
   const [previewLesson, setPreviewLesson] = useState<Lesson | null>(null);
+  const [previewStepIndex, setPreviewStepIndex] = useState<number | undefined>(undefined);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [contentNotice, setContentNotice] = useState<string | null>(null);
   const [bankActivityLabel, setBankActivityLabel] = useState<string | null>(null);
@@ -916,7 +917,10 @@ export function App() {
                   onUnreadAdminChatsChange={setUnreadAdminChats}
                   onUpdateCurriculum={handleUpdateCurriculum}
                   onSaveCourse={handleSaveCourse}
-                  onPreviewLesson={(les) => setPreviewLesson(les)}
+                  onPreviewLesson={(les, stepIndex) => {
+                    setPreviewLesson(les);
+                    setPreviewStepIndex(stepIndex);
+                  }}
                 />
               </Suspense>
             ) : (
@@ -1010,6 +1014,7 @@ export function App() {
             <LessonModal
               lesson={modalLesson}
               initialCompletedSteps={modalCompletedSteps}
+              initialStepIndex={previewLesson ? previewStepIndex : undefined}
               previewMode={Boolean(previewLesson)}
               onCompleteStep={handleCompleteStep}
               onCompleteAllSteps={handleCompleteAllSteps}
@@ -1035,6 +1040,7 @@ export function App() {
               chatUnreadCount={unreadUserChats}
               onClose={() => {
                 setPreviewLesson(null);
+                setPreviewStepIndex(undefined);
                 setActiveBankProblem(null);
                 setActiveLesson(null);
               }}
