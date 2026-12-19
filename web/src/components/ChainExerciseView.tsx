@@ -111,6 +111,8 @@ export function evaluateChain(
 interface ChainExerciseViewProps {
   chain: ChainSpec;
   checked: boolean;
+  locked?: boolean;
+  checkedValues?: Record<string, string | number>;
   showAnswers?: boolean;
   values: Record<string, string | number>;
   onChange: (next: Record<string, string | number>) => void;
@@ -119,12 +121,17 @@ interface ChainExerciseViewProps {
 export function ChainExerciseView({
   chain,
   checked,
+  locked,
+  checkedValues,
   showAnswers = false,
   values,
   onChange,
 }: ChainExerciseViewProps) {
   const [openSlotId, setOpenSlotId] = useState<string | null>(null);
-  const evalRes = checked ? evaluateChain(chain, values) : null;
+  const isLocked = locked ?? checked;
+  const evalRes = checked ? evaluateChain(chain, checkedValues ?? values) : null;
+  const isSlotEvaluated = (id: string) =>
+    checked && (isLocked || !checkedValues || values[id] === checkedValues[id]);
 
   const setSlotVal = (slotId: string, val: string | number) => {
     onChange({ ...values, [slotId]: val });
@@ -137,6 +144,7 @@ export function ChainExerciseView({
         const mode = node.inputMode ?? (chain.kind === "organic" ? "choice_2d" : "formula_input");
         const isBlank = node.role === "blank";
         const isOk = evalRes?.nodeOk[node.id];
+        const nodeEval = isBlank && isSlotEvaluated(node.id);
         const isOpen = openSlotId === node.id;
 
         const chosenIdx = typeof values[node.id] === "number" ? (values[node.id] as number) : null;
@@ -151,7 +159,7 @@ export function ChainExerciseView({
           <Fragment key={node.id}>
             <div
               className={`chain-node-card ${isBlank ? "is-blank" : "is-given"} ${
-                checked && isBlank ? (isOk ? "is-ok" : "is-err") : ""
+                nodeEval ? (isOk ? "is-ok" : "is-err") : ""
               }`}
               data-testid={`chain-node-${node.id}`}
             >
@@ -159,7 +167,7 @@ export function ChainExerciseView({
                 <span className={`chain-badge ${isBlank ? "is-blank" : ""}`}>
                   {node.label}
                 </span>
-                {checked && isBlank && (
+                {nodeEval && (
                   <span className={`chain-status-pill ${isOk ? "is-ok" : "is-err"}`}>
                     {isOk ? (
                       <>
@@ -198,7 +206,7 @@ export function ChainExerciseView({
                   <button
                     type="button"
                     className={`chain-slot-btn ${chosenOpt ? "is-filled" : ""}`}
-                    disabled={checked}
+                    disabled={isLocked}
                     data-testid={`chain-slot-${node.id}`}
                     onClick={() => setOpenSlotId(isOpen ? null : node.id)}
                   >
@@ -217,10 +225,10 @@ export function ChainExerciseView({
                         <span>Выбрать структуру для «{node.label}»</span>
                       </div>
                     )}
-                    {!checked && (isOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />)}
+                    {!isLocked && (isOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />)}
                   </button>
 
-                  {isOpen && !checked && node.options && (
+                  {isOpen && !isLocked && node.options && (
                     <div className="chain-picker-grid" data-testid={`chain-picker-${node.id}`}>
                       {node.options.map((opt, oIdx) => (
                         <button
@@ -265,12 +273,12 @@ export function ChainExerciseView({
                   <input
                     type="text"
                     className={`numeric-input is-chain-formula ${
-                      checked ? (isOk ? "is-ok" : "is-err") : ""
+                      nodeEval ? (isOk ? "is-ok" : "is-err") : ""
                     }`}
                     data-testid={`chain-input-${node.id}`}
                     placeholder="Введите формулу, напр. Na2S2O3"
                     value={typeof values[node.id] === "string" ? (values[node.id] as string) : ""}
-                    disabled={checked}
+                    disabled={isLocked}
                     onChange={(e) => setSlotVal(node.id, e.target.value)}
                   />
                   {checked && !isOk && showAnswers && (node.displayAnswer || node.acceptedAnswers?.[0]) && (
@@ -284,7 +292,7 @@ export function ChainExerciseView({
                 </div>
               )}
 
-              {checked && (isOk || showAnswers) && node.explanation && (
+              {nodeEval && (isOk || showAnswers) && node.explanation && (
                 <div className="chain-node-expl">
                   <ChemRichText text={node.explanation} />
                 </div>
@@ -298,14 +306,16 @@ export function ChainExerciseView({
                   <ArrowDown size={18} strokeWidth={2.75} />
                 </div>
 
-                {arrow.role === "blank" ? (
+                {arrow.role === "blank" ? (() => {
+                  const arrowEval = isSlotEvaluated(arrow.id);
+                  return (
                   <div className="chain-arrow-blank-wrap">
                     <button
                       type="button"
                       className={`chain-arrow-slot ${
                         typeof values[arrow.id] === "number" ? "is-filled" : ""
-                      } ${checked ? (evalRes?.arrowOk[arrow.id] ? "is-ok" : "is-err") : ""}`}
-                      disabled={checked}
+                      } ${arrowEval ? (evalRes?.arrowOk[arrow.id] ? "is-ok" : "is-err") : ""}`}
+                      disabled={isLocked}
                       data-testid={`chain-arrow-${arrow.id}`}
                       onClick={() => setOpenSlotId(openSlotId === arrow.id ? null : arrow.id)}
                     >
@@ -317,7 +327,7 @@ export function ChainExerciseView({
                           "? Выберите условия / реагент"
                         )}
                       </span>
-                      {!checked &&
+                      {!isLocked &&
                         (openSlotId === arrow.id ? (
                           <ChevronUp size={15} />
                         ) : (
@@ -325,7 +335,7 @@ export function ChainExerciseView({
                         ))}
                     </button>
 
-                    {openSlotId === arrow.id && !checked && arrow.options && (
+                    {openSlotId === arrow.id && !isLocked && arrow.options && (
                       <div className="chain-arrow-options">
                         {arrow.options.map((opt, oIdx) => (
                           <button
@@ -353,13 +363,14 @@ export function ChainExerciseView({
                         </strong>
                       </div>
                     )}
-                    {checked && (evalRes?.arrowOk[arrow.id] || showAnswers) && arrow.explanation && (
+                    {arrowEval && (evalRes?.arrowOk[arrow.id] || showAnswers) && arrow.explanation && (
                       <div className="chain-node-expl">
                         <ChemRichText text={arrow.explanation} />
                       </div>
                     )}
                   </div>
-                ) : (
+                  );
+                })() : (
                   (arrow.reagent || arrow.conditions) && (
                     <div className="chain-arrow-labels">
                       {arrow.reagent && (

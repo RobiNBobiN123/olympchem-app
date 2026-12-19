@@ -1016,6 +1016,7 @@ export function App() {
               initialCompletedSteps={modalCompletedSteps}
               initialStepIndex={previewLesson ? previewStepIndex : undefined}
               previewMode={Boolean(previewLesson)}
+              allowReveal={Boolean(activeBankProblem && !activeLesson && !previewLesson)}
               onCompleteStep={handleCompleteStep}
               onCompleteAllSteps={handleCompleteAllSteps}
               onStepChange={setActiveStepInfo}

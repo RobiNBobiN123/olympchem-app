@@ -32,6 +32,7 @@ interface LessonModalProps {
   initialCompletedSteps: number[];
   initialStepIndex?: number;
   previewMode?: boolean;
+  allowReveal?: boolean;
   onCompleteStep: (lessonId: string, stepIndex: number) => void;
   onCompleteAllSteps?: (lessonId: string, totalSteps: number) => void;
   onStepChange?: (info: {
@@ -55,6 +56,9 @@ interface StepAnswerState {
   selectedOpt: number | null;
   textInput: string;
   compositeValues: Record<string, string | number>;
+  checkedSelectedOpt?: number | null;
+  checkedTextInput?: string;
+  checkedCompositeValues?: Record<string, string | number>;
   checked: boolean;
   isCorrect: boolean;
   revealed?: boolean;
@@ -73,6 +77,7 @@ export function LessonModal({
   initialCompletedSteps,
   initialStepIndex,
   previewMode = false,
+  allowReveal,
   onCompleteStep,
   onCompleteAllSteps,
   onStepChange,
@@ -130,6 +135,7 @@ export function LessonModal({
 
   useEffect(() => {
     modalBodyRef.current?.scrollTo({ top: 0, behavior: "auto" });
+    setBossSolOpen(false);
   }, [stepIdx, testOutMode, testOutPos, testOutPassed]);
 
   useEffect(() => {
@@ -165,7 +171,13 @@ export function LessonModal({
   const currAnswer: StepAnswerState = testOutMode
     ? testOutAnswers[testOutPos] ?? emptyAnswer
     : answers[stepIdx] ?? emptyAnswer;
-  const showSolution = currAnswer.checked && (currAnswer.isCorrect || Boolean(currAnswer.revealed));
+  const isBankLesson = allowReveal ?? lesson.id.startsWith("bank:");
+  const canRevealAnswer = Boolean(isBankLesson) && !testOutMode;
+  const showSolution =
+    currAnswer.checked && (currAnswer.isCorrect || (canRevealAnswer && Boolean(currAnswer.revealed)));
+  const isLocked =
+    currAnswer.checked &&
+    (currAnswer.isCorrect || (canRevealAnswer && Boolean(currAnswer.revealed)) || testOutMode);
 
   const setCurrAnswer = (patch: Partial<StepAnswerState>) => {
     if (testOutMode) {
@@ -184,8 +196,29 @@ export function LessonModal({
   const isTheory = !testOutMode && activeStep?.stepType === "theory";
   const exKind = activeStep?.exerciseKind ?? "choice";
 
+  const hasChangedSinceCheck = (() => {
+    if (!currAnswer.checked) return true;
+    if (exKind === "choice") {
+      return currAnswer.selectedOpt !== currAnswer.checkedSelectedOpt;
+    }
+    if (exKind === "numeric" || exKind === "short_text") {
+      return currAnswer.textInput.trim() !== (currAnswer.checkedTextInput ?? "").trim();
+    }
+    if (exKind === "organic_chain" || exKind === "inorganic_chain" || exKind === "multi_part") {
+      const prev = currAnswer.checkedCompositeValues ?? {};
+      const curr = currAnswer.compositeValues ?? {};
+      const keys = new Set([...Object.keys(prev), ...Object.keys(curr)]);
+      for (const k of keys) {
+        if (prev[k] !== curr[k]) return true;
+      }
+      return false;
+    }
+    return false;
+  })();
+
   const canCheck = (() => {
-    if (!activeStep || isTheory || currAnswer.checked) return false;
+    if (!activeStep || isTheory || isLocked) return false;
+    if (currAnswer.checked && !hasChangedSinceCheck) return false;
     if (exKind === "choice") return currAnswer.selectedOpt !== null;
     if (exKind === "organic_chain" || exKind === "inorganic_chain") {
       if (!activeStep.chain) return false;
@@ -227,7 +260,15 @@ export function LessonModal({
       isCorrect = Boolean(b) && a === b;
     }
 
-    setCurrAnswer({ checked: true, isCorrect, revealed: false, scoreDetail });
+    setCurrAnswer({
+      checked: true,
+      isCorrect,
+      revealed: false,
+      scoreDetail,
+      checkedSelectedOpt: currAnswer.selectedOpt,
+      checkedTextInput: currAnswer.textInput,
+      checkedCompositeValues: { ...currAnswer.compositeValues },
+    });
     tgHapticNotification(isCorrect ? "success" : "error");
     if (testOutMode) {
       if (isCorrect && testOutPos === testOutIndices.length - 1) {
@@ -268,6 +309,9 @@ export function LessonModal({
       selectedOpt: null,
       textInput: "",
       compositeValues: {},
+      checkedSelectedOpt: undefined,
+      checkedTextInput: undefined,
+      checkedCompositeValues: undefined,
       checked: false,
       isCorrect: false,
       revealed: false,
@@ -400,7 +444,7 @@ export function LessonModal({
             text={
               activeStep.stepType === "theory" ||
               previewMode ||
-              currAnswer.checked ||
+              showSolution ||
               completedSet.has(activeRealIdx)
                 ? activeStep.title
                 : activeStep.stepType === "boss"
@@ -501,9 +545,14 @@ export function LessonModal({
                   {activeStep.options.map((opt, idx) => {
                     const smiles = activeStep.optionSmiles?.[idx];
                     let cls = hasSmilesGrid ? "quiz-opt is-smile-card" : "quiz-opt";
-                    if (currAnswer.checked) {
-                      if (idx === activeStep.correctIndex && showSolution) cls += " is-correct";
-                      else if (idx === currAnswer.selectedOpt && !currAnswer.isCorrect) cls += " is-wrong";
+                    if (currAnswer.checked && idx === activeStep.correctIndex && showSolution) {
+                      cls += " is-correct";
+                    } else if (
+                      currAnswer.checked &&
+                      !currAnswer.isCorrect &&
+                      idx === currAnswer.checkedSelectedOpt
+                    ) {
+                      cls += " is-wrong";
                     } else if (idx === currAnswer.selectedOpt) {
                       cls += " is-selected";
                     }
@@ -512,7 +561,7 @@ export function LessonModal({
                         key={idx}
                         type="button"
                         className={cls}
-                        disabled={currAnswer.checked}
+                        disabled={isLocked}
                         data-testid={`quiz-opt-${idx}`}
                         onClick={() => setCurrAnswer({ selectedOpt: idx })}
                       >
@@ -543,6 +592,8 @@ export function LessonModal({
               <ChainExerciseView
                 chain={activeStep.chain}
                 checked={currAnswer.checked}
+                locked={isLocked}
+                checkedValues={currAnswer.checkedCompositeValues}
                 showAnswers={showSolution}
                 values={currAnswer.compositeValues}
                 onChange={(compositeValues) => setCurrAnswer({ compositeValues })}
@@ -553,6 +604,8 @@ export function LessonModal({
               <MultiPartExerciseView
                 parts={activeStep.multiParts}
                 checked={currAnswer.checked}
+                locked={isLocked}
+                checkedValues={currAnswer.checkedCompositeValues}
                 showAnswers={showSolution}
                 values={currAnswer.compositeValues}
                 onChange={(compositeValues) => setCurrAnswer({ compositeValues })}
@@ -566,12 +619,18 @@ export function LessonModal({
                     type="text"
                     inputMode={exKind === "numeric" ? "decimal" : "text"}
                     className={`numeric-input ${
-                      currAnswer.checked ? (currAnswer.isCorrect ? "is-ok" : "is-err") : ""
+                      currAnswer.checked
+                        ? currAnswer.isCorrect
+                          ? "is-ok"
+                          : currAnswer.textInput === currAnswer.checkedTextInput
+                          ? "is-err"
+                          : ""
+                        : ""
                     }`}
                     data-testid="exercise-text-input"
                     placeholder={exKind === "numeric" ? "Введите число…" : "Введите ответ…"}
                     value={currAnswer.textInput}
-                    disabled={currAnswer.checked}
+                    disabled={isLocked}
                     onChange={(e) => setCurrAnswer({ textInput: e.target.value })}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && canCheck) handleCheck();
@@ -594,8 +653,8 @@ export function LessonModal({
                       currAnswer.scoreDetail ? `Верно! (${currAnswer.scoreDetail})` : "Верно!"
                     ) : !showSolution ? (
                       currAnswer.scoreDetail
-                        ? `Не всё верно · ${currAnswer.scoreDetail}`
-                        : "Неверно — попробуй решить ещё раз"
+                        ? `Не всё верно · ${currAnswer.scoreDetail}. Исправь ошибки и нажми «Проверить»`
+                        : "Неверно — исправь ответ и нажми «Проверить»"
                     ) : exKind === "numeric" && activeStep.numericAnswer !== undefined ? (
                       <>
                         Правильный ответ:{" "}
@@ -616,9 +675,9 @@ export function LessonModal({
                   </strong>
                 </div>
 
-                {!currAnswer.isCorrect && (
+                {!currAnswer.isCorrect && canRevealAnswer && (
                   <div className="quiz-feedback-actions">
-                    {!testOutMode && (
+                    {currAnswer.revealed ? (
                       <button
                         type="button"
                         className="retry-pill"
@@ -626,10 +685,9 @@ export function LessonModal({
                         onClick={handleRetry}
                       >
                         <RotateCcw size={13} />
-                        <span>Решить ещё раз</span>
+                        <span>Решить заново</span>
                       </button>
-                    )}
-                    {!currAnswer.revealed && (
+                    ) : (
                       <button
                         type="button"
                         className="reveal-pill"
@@ -660,7 +718,9 @@ export function LessonModal({
               </div>
             )}
 
-            {activeStep.solutionBlocks && activeStep.solutionBlocks.length > 0 && (
+            {activeStep.solutionBlocks &&
+              activeStep.solutionBlocks.length > 0 &&
+              (canRevealAnswer || previewMode || (currAnswer.checked && currAnswer.isCorrect)) && (
               <div style={{ marginTop: 14 }}>
                 <button
                   type="button"
@@ -809,7 +869,7 @@ export function LessonModal({
             <button type="button" className="btn-3d btn-forward" onClick={onClose}>
               Закрыть
             </button>
-          ) : !isTheory && !currAnswer.checked ? (
+          ) : !isTheory && !isLocked ? (
             <button
               type="button"
               className="btn-3d btn-forward"

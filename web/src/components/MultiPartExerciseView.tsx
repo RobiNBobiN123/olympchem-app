@@ -67,6 +67,8 @@ export function evaluateMultiPart(
 interface MultiPartExerciseViewProps {
   parts: MultiPartItem[];
   checked: boolean;
+  locked?: boolean;
+  checkedValues?: Record<string, string | number>;
   showAnswers?: boolean;
   values: Record<string, string | number>;
   onChange: (next: Record<string, string | number>) => void;
@@ -75,11 +77,14 @@ interface MultiPartExerciseViewProps {
 export function MultiPartExerciseView({
   parts,
   checked,
+  locked,
+  checkedValues,
   showAnswers = false,
   values,
   onChange,
 }: MultiPartExerciseViewProps) {
-  const evalRes = checked ? evaluateMultiPart(parts, values) : null;
+  const isLocked = locked ?? checked;
+  const evalRes = checked ? evaluateMultiPart(parts, checkedValues ?? values) : null;
 
   const setPartVal = (partId: string, val: string | number) => {
     onChange({ ...values, [partId]: val });
@@ -90,6 +95,8 @@ export function MultiPartExerciseView({
       {parts.map((part, pIdx) => {
         const val = values[part.id];
         const ok = evalRes?.perPartOk[part.id];
+        const isPartEval =
+          checked && (isLocked || !checkedValues || values[part.id] === checkedValues[part.id]);
         const hasSmilesGrid =
           part.kind === "choice" &&
           Array.isArray(part.optionSmiles) &&
@@ -98,12 +105,12 @@ export function MultiPartExerciseView({
         return (
           <div
             key={part.id}
-            className={`multipart-card ${checked ? (ok ? "is-ok" : "is-err") : ""}`}
+            className={`multipart-card ${isPartEval ? (ok ? "is-ok" : "is-err") : ""}`}
             data-testid={`multipart-item-${pIdx}`}
           >
             <div className="multipart-head">
               <span className="multipart-num">Пункт {pIdx + 1}</span>
-              {checked && (
+              {isPartEval && (
                 <span className={`chain-status-pill ${ok ? "is-ok" : "is-err"}`}>
                   {ok ? (
                     <>
@@ -127,9 +134,11 @@ export function MultiPartExerciseView({
                 {part.options.map((opt, oIdx) => {
                   const smiles = part.optionSmiles?.[oIdx];
                   let cls = hasSmilesGrid ? "quiz-opt is-smile-card" : "quiz-opt";
-                  if (checked) {
+                  if (isPartEval) {
                     if (oIdx === (part.correctIndex ?? 0) && (ok || showAnswers)) cls += " is-correct";
                     else if (oIdx === val && !ok) cls += " is-wrong";
+                  } else if (checked && showAnswers && oIdx === (part.correctIndex ?? 0)) {
+                    cls += " is-correct";
                   } else if (oIdx === val) {
                     cls += " is-selected";
                   }
@@ -138,7 +147,7 @@ export function MultiPartExerciseView({
                       key={oIdx}
                       type="button"
                       className={cls}
-                      disabled={checked}
+                      disabled={isLocked}
                       data-testid={`multipart-opt-${pIdx}-${oIdx}`}
                       onClick={() => setPartVal(part.id, oIdx)}
                     >
@@ -167,11 +176,11 @@ export function MultiPartExerciseView({
                 <input
                   type="text"
                   inputMode={part.kind === "numeric" ? "decimal" : "text"}
-                  className={`numeric-input ${checked ? (ok ? "is-ok" : "is-err") : ""}`}
+                  className={`numeric-input ${isPartEval ? (ok ? "is-ok" : "is-err") : ""}`}
                   data-testid={`multipart-input-${pIdx}`}
                   placeholder={part.kind === "numeric" ? "Число…" : "Ответ…"}
                   value={typeof val === "string" ? val : ""}
-                  disabled={checked}
+                  disabled={isLocked}
                   onChange={(e) => setPartVal(part.id, e.target.value)}
                 />
                 {part.unit && <span className="numeric-unit">{part.unit}</span>}
@@ -189,7 +198,7 @@ export function MultiPartExerciseView({
               </div>
             )}
 
-            {checked && (ok || showAnswers) && part.explanation && (
+            {isPartEval && (ok || showAnswers) && part.explanation && (
               <div className="chain-node-expl">
                 <ChemRichText text={part.explanation} />
               </div>
