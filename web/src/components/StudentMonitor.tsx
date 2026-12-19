@@ -42,6 +42,176 @@ type ResolvedTarget =
   | { kind: "quick"; problem: BankProblem; label: string }
   | { kind: "real"; realProblemId: number; label: string };
 
+interface SectionProgressItem {
+  key: string;
+  trackId: string;
+  trackTitle: string;
+  sectionId: string;
+  headerTitle: string;
+  doneSteps: number;
+  totalSteps: number;
+  pct: number;
+  completedModules: number;
+  totalModules: number;
+}
+
+interface TrackProgressItem {
+  trackId: string;
+  title: string;
+  shortSuffix: string;
+  doneSteps: number;
+  totalSteps: number;
+  pct: number;
+  completedModules: number;
+  totalModules: number;
+  sections: SectionProgressItem[];
+}
+
+interface StudentProgressBreakdown {
+  overall: {
+    doneSteps: number;
+    totalSteps: number;
+    pct: number;
+    completedModules: number;
+    totalModules: number;
+    isEstimated: boolean;
+  };
+  tracks: TrackProgressItem[];
+  allSections: SectionProgressItem[];
+  activeSections: SectionProgressItem[];
+}
+
+const KNOWN_SECTION_IDS = new Set([
+  "general",
+  "inorganic",
+  "physical",
+  "organic",
+  "analytical",
+  "biochem_polymers",
+]);
+
+function sectionColorClass(sectionId: string): string {
+  return KNOWN_SECTION_IDS.has(sectionId) ? `is-sec-${sectionId}` : "is-sec-default";
+}
+
+function computeStudentProgress(
+  st: MonitoringStudentRecord,
+  curriculum: CurriculumDataset
+): StudentProgressBreakdown {
+  const doneByLesson = new Map<string, number>();
+  const progressTrackIds = new Set<string>();
+  for (const m of st.modules) {
+    doneByLesson.set(m.lessonId, m.doneSteps);
+    if (m.doneSteps > 0 && m.trackId) {
+      progressTrackIds.add(m.trackId);
+    }
+  }
+
+  const allowedList = Array.isArray(st.allowedTracks) ? st.allowedTracks.filter(Boolean) : [];
+  const allowedSet = allowedList.length > 0 ? new Set(allowedList) : null;
+  const allTracks = curriculum.tracks || [];
+  const includedTracks = allowedSet
+    ? allTracks.filter((tr) => allowedSet.has(tr.id) || progressTrackIds.has(tr.id))
+    : allTracks;
+  const tracksToUse = includedTracks.length > 0 ? includedTracks : allTracks;
+
+  const tracks: TrackProgressItem[] = [];
+  const allSections: SectionProgressItem[] = [];
+  let overallDoneSteps = 0;
+  let overallTotalSteps = 0;
+  let overallCompletedModules = 0;
+  let overallTotalModules = 0;
+
+  for (const tr of tracksToUse) {
+    let trDone = 0;
+    let trTotal = 0;
+    let trCompletedMods = 0;
+    let trTotalMods = 0;
+    const trSections: SectionProgressItem[] = [];
+
+    for (const sec of tr.sections || []) {
+      const lessons = sec.lessons || [];
+      let secDone = 0;
+      let secTotal = 0;
+      let secCompletedMods = 0;
+
+      for (const l of lessons) {
+        const len = Math.max(1, l.steps.length || l.stepCount || 1);
+        const done = Math.min(len, Math.max(0, doneByLesson.get(l.id) ?? 0));
+        secTotal += len;
+        secDone += done;
+        if (done >= len) secCompletedMods += 1;
+      }
+
+      const secPct = secTotal > 0 ? Math.round((secDone / secTotal) * 100) : 0;
+      const item: SectionProgressItem = {
+        key: `${tr.id}:${sec.id}`,
+        trackId: tr.id,
+        trackTitle: tr.shortSuffix || tr.title || tr.id,
+        sectionId: sec.id,
+        headerTitle: sec.headerTitle || sec.shortName || sec.fullName || sec.id,
+        doneSteps: secDone,
+        totalSteps: secTotal,
+        pct: secPct,
+        completedModules: secCompletedMods,
+        totalModules: lessons.length,
+      };
+      trSections.push(item);
+      allSections.push(item);
+
+      trDone += secDone;
+      trTotal += secTotal;
+      trCompletedMods += secCompletedMods;
+      trTotalMods += lessons.length;
+    }
+
+    tracks.push({
+      trackId: tr.id,
+      title: tr.title || tr.shortSuffix || tr.id,
+      shortSuffix: tr.shortSuffix || tr.title || tr.id,
+      doneSteps: trDone,
+      totalSteps: trTotal,
+      pct: trTotal > 0 ? Math.round((trDone / trTotal) * 100) : 0,
+      completedModules: trCompletedMods,
+      totalModules: trTotalMods,
+      sections: trSections,
+    });
+
+    overallDoneSteps += trDone;
+    overallTotalSteps += trTotal;
+    overallCompletedModules += trCompletedMods;
+    overallTotalModules += trTotalMods;
+  }
+
+  let isEstimated = false;
+  if (st.modules.length === 0 && st.progressSummary.completedSteps > 0) {
+    overallDoneSteps = Math.min(overallTotalSteps, st.progressSummary.completedSteps);
+    overallCompletedModules = Math.min(overallTotalModules, st.progressSummary.completedLessons);
+    isEstimated = true;
+  }
+
+  const overallPct =
+    overallTotalSteps > 0 ? Math.round((overallDoneSteps / overallTotalSteps) * 100) : 0;
+
+  const activeSections = allSections
+    .filter((s) => s.doneSteps > 0)
+    .sort((a, b) => b.pct - a.pct || b.doneSteps - a.doneSteps);
+
+  return {
+    overall: {
+      doneSteps: overallDoneSteps,
+      totalSteps: overallTotalSteps,
+      pct: overallPct,
+      completedModules: overallCompletedModules,
+      totalModules: overallTotalModules,
+      isEstimated,
+    },
+    tracks,
+    allSections,
+    activeSections,
+  };
+}
+
 function normTitle(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, " ");
 }
@@ -150,6 +320,13 @@ export function StudentMonitor({
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [dossierTab, setDossierTab] = useState<"modules" | "tasks" | "history">("modules");
+  const [showAllSections, setShowAllSections] = useState<boolean>(false);
+  const [sectionFilterKey, setSectionFilterKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setShowAllSections(false);
+    setSectionFilterKey(null);
+  }, [selectedKey]);
 
   const indexes = useMemo(() => {
     const lessonById = new Map<string, Lesson>();
@@ -398,6 +575,14 @@ export function StudentMonitor({
     return data.students.find((s) => `${s.code}::${s.deviceId}` === selectedKey) ?? null;
   }, [selectedKey, data?.students]);
 
+  const progressByStudent = useMemo(() => {
+    const map = new Map<string, StudentProgressBreakdown>();
+    for (const st of data?.students ?? []) {
+      map.set(`${st.code}::${st.deviceId}`, computeStudentProgress(st, curriculum));
+    }
+    return map;
+  }, [data?.students, curriculum]);
+
   const openStudentFromEvent = (ev: ActivityEventRecord) => {
     if (!ev.code || !ev.deviceId) return;
     setSelectedKey(`${ev.code}::${ev.deviceId}`);
@@ -489,9 +674,23 @@ export function StudentMonitor({
       {selectedStudent ? (
         (() => {
           const st = selectedStudent;
-          const completedModCount = st.modules.filter((m) => m.isCompleted).length;
+          const studentId = `${st.code}::${st.deviceId}`;
+          const pb =
+            progressByStudent.get(studentId) ?? computeStudentProgress(st, curriculum);
           const totalTasks = st.solvedQuickList.length + st.solvedRealList.length;
           const liveTarget = resolveFromText(st.currentActivity);
+          const activeSecFilter = sectionFilterKey
+            ? pb.allSections.find((s) => s.key === sectionFilterKey) ?? null
+            : null;
+          const sectionsToShow =
+            showAllSections || pb.activeSections.length === 0 ? pb.allSections : pb.activeSections;
+          const visibleModules = activeSecFilter
+            ? st.modules.filter(
+                (m) =>
+                  m.trackId === activeSecFilter.trackId &&
+                  m.sectionId === activeSecFilter.sectionId
+              )
+            : st.modules;
 
           return (
             <div className="mon-wrap" data-testid="student-dossier">
@@ -557,10 +756,43 @@ export function StudentMonitor({
                     </div>
                   ))}
 
+                <div className="mon-overall-box">
+                  <div className="mon-overall-top">
+                    <span className="mon-overall-label">Общий прогресс по курсу</span>
+                    <span className="mon-overall-pct">
+                      {pb.overall.isEstimated ? "~" : ""}
+                      {pb.overall.pct}%
+                    </span>
+                  </div>
+                  <div className="mon-bar is-lg">
+                    <div
+                      className={`mon-bar-fill ${pb.overall.pct >= 100 ? "is-done" : ""}`}
+                      style={{ width: `${pb.overall.pct}%` }}
+                    />
+                  </div>
+                  <div className="mon-overall-sub">
+                    {pb.overall.doneSteps} из {pb.overall.totalSteps} шагов ·{" "}
+                    {pb.overall.completedModules} из {pb.overall.totalModules} модулей
+                    {pb.overall.isEstimated ? " (оценка по общему счётчику)" : ""}
+                  </div>
+                  {pb.tracks.length > 1 && (
+                    <div className="mon-track-pills">
+                      {pb.tracks.map((tr) => (
+                        <span
+                          key={tr.trackId}
+                          className={`mon-track-pill ${tr.pct > 0 ? "is-active" : ""}`}
+                        >
+                          {tr.title}: <b>{tr.pct}%</b>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="mon-mini-stats">
                   <div className="mon-mini-stat">
                     <strong>
-                      {completedModCount}/{st.modules.length}
+                      {pb.overall.completedModules}/{pb.overall.totalModules}
                     </strong>
                     <span>модулей</span>
                   </div>
@@ -609,62 +841,135 @@ export function StudentMonitor({
               </div>
 
               {dossierTab === "modules" && (
-                <div className="ed-card mon-list-card">
-                  {st.modules.length === 0 ? (
-                    <div className="editor-empty">
-                      Пока нет детальных данных по модулям. Они появятся, как только ученик обновит
-                      страницу/приложение и откроет или пройдёт любой шаг.
-                    </div>
-                  ) : (
-                    <div className="mon-mod-list">
-                      {st.modules.map((m) => {
-                        const les = indexes.lessonById.get(m.lessonId);
-                        const nextStep = m.isCompleted ? 0 : Math.max(0, m.doneSteps);
-                        return les ? (
-                          <button
-                            key={m.lessonId}
-                            type="button"
-                            className="mon-mod-row mon-clickable-row"
-                            onClick={() => onPreviewLesson(les, nextStep)}
-                          >
-                            <div className="mon-mod-top">
-                              <span className="mon-mod-title">{m.title}</span>
-                              <span className={`mon-mod-badge ${m.isCompleted ? "is-done" : ""}`}>
-                                {m.isCompleted ? "Пройден" : `${m.doneSteps}/${m.totalSteps}`}
-                              </span>
-                            </div>
-                            <div className="mon-mod-meta">
-                              {[m.trackTitle, m.sectionName].filter(Boolean).join(" · ")} · {m.pct}%
-                            </div>
-                            <div className="mon-bar">
-                              <div
-                                className={`mon-bar-fill ${m.isCompleted ? "is-done" : ""}`}
-                                style={{ width: `${m.pct}%` }}
-                              />
-                            </div>
-                          </button>
-                        ) : (
-                          <div key={m.lessonId} className="mon-mod-row">
-                            <div className="mon-mod-top">
-                              <span className="mon-mod-title">{m.title}</span>
-                              <span className={`mon-mod-badge ${m.isCompleted ? "is-done" : ""}`}>
-                                {m.isCompleted ? "Пройден" : `${m.doneSteps}/${m.totalSteps}`}
-                              </span>
-                            </div>
-                            <div className="mon-mod-meta">
-                              {[m.trackTitle, m.sectionName].filter(Boolean).join(" · ")} · {m.pct}%
-                            </div>
-                            <div className="mon-bar">
-                              <div
-                                className={`mon-bar-fill ${m.isCompleted ? "is-done" : ""}`}
-                                style={{ width: `${m.pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
+                <div className="mon-tasks-wrap">
+                  {pb.allSections.length > 0 && (
+                    <div className="ed-card mon-list-card">
+                      <div className="mon-sec-head-row">
+                        <span className="mon-section-label">Прогресс по разделам</span>
+                        {pb.activeSections.length > 0 &&
+                          pb.activeSections.length < pb.allSections.length && (
+                            <button
+                              type="button"
+                              className="mini-chip-btn"
+                              onClick={() => setShowAllSections((v) => !v)}
+                            >
+                              {showAllSections
+                                ? "Только начатые"
+                                : `Все разделы (${pb.allSections.length})`}
+                            </button>
+                          )}
+                      </div>
+                      <div className="mon-sec-list">
+                        {sectionsToShow.map((sec) => {
+                          const isSelected = sectionFilterKey === sec.key;
+                          return (
+                            <button
+                              key={sec.key}
+                              type="button"
+                              className={`mon-sec-card ${sectionColorClass(sec.sectionId)} ${
+                                isSelected ? "is-selected" : ""
+                              }`}
+                              onClick={() =>
+                                setSectionFilterKey((curr) => (curr === sec.key ? null : sec.key))
+                              }
+                            >
+                              <div className="mon-sec-card-top">
+                                <span className="mon-sec-card-title">
+                                  <span className="mon-sec-dot" />
+                                  <span className="mon-sec-card-name">{sec.headerTitle}</span>
+                                </span>
+                                <span className="mon-sec-card-pct">{sec.pct}%</span>
+                              </div>
+                              <div className="mon-sec-bar">
+                                <div
+                                  className="mon-sec-bar-fill"
+                                  style={{ width: `${sec.pct}%` }}
+                                />
+                              </div>
+                              <div className="mon-sec-card-sub">
+                                {sec.doneSteps} из {sec.totalSteps} шагов · пройдено модулей:{" "}
+                                {sec.completedModules} из {sec.totalModules}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
+
+                  <div className="ed-card mon-list-card">
+                    <div className="mon-sec-head-row">
+                      <span className="mon-section-label">
+                        {activeSecFilter
+                          ? `${activeSecFilter.headerTitle} (${visibleModules.length})`
+                          : `Начатые и пройденные модули (${visibleModules.length})`}
+                      </span>
+                      {activeSecFilter && (
+                        <button
+                          type="button"
+                          className="mini-chip-btn"
+                          onClick={() => setSectionFilterKey(null)}
+                        >
+                          Сбросить фильтр
+                        </button>
+                      )}
+                    </div>
+
+                    {visibleModules.length === 0 ? (
+                      <div className="editor-empty">
+                        {activeSecFilter
+                          ? "В этом разделе пока нет начатых модулей."
+                          : "Пока нет детальных данных по модулям. Они появятся, как только ученик обновит страницу/приложение и откроет или пройдёт любой шаг."}
+                      </div>
+                    ) : (
+                      <div className="mon-mod-list">
+                        {visibleModules.map((m) => {
+                          const les = indexes.lessonById.get(m.lessonId);
+                          const nextStep = m.isCompleted ? 0 : Math.max(0, m.doneSteps);
+                          const secCls = sectionColorClass(m.sectionId);
+                          const inner = (
+                            <>
+                              <div className="mon-mod-top">
+                                <span className="mon-mod-title">{m.title}</span>
+                                <span
+                                  className={`mon-mod-badge ${m.isCompleted ? "is-done" : ""}`}
+                                >
+                                  {m.isCompleted ? "Пройден · 100%" : `${m.pct}%`}
+                                </span>
+                              </div>
+                              <div className={`mon-mod-meta ${secCls}`}>
+                                <span className="mon-sec-dot" />
+                                <span>
+                                  {[m.trackTitle, m.sectionName].filter(Boolean).join(" · ")} ·{" "}
+                                  {m.doneSteps} из {m.totalSteps} шагов
+                                </span>
+                              </div>
+                              <div className={`mon-sec-bar ${secCls}`}>
+                                <div
+                                  className={`mon-sec-bar-fill ${m.isCompleted ? "is-done" : ""}`}
+                                  style={{ width: `${m.pct}%` }}
+                                />
+                              </div>
+                            </>
+                          );
+                          return les ? (
+                            <button
+                              key={m.lessonId}
+                              type="button"
+                              className="mon-mod-row mon-clickable-row"
+                              onClick={() => onPreviewLesson(les, nextStep)}
+                            >
+                              {inner}
+                            </button>
+                          ) : (
+                            <div key={m.lessonId} className="mon-mod-row">
+                              {inner}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -904,58 +1209,97 @@ export function StudentMonitor({
               <div className="editor-empty">По выбранным фильтрам ученики не найдены.</div>
             ) : (
               <div className="mon-student-list">
-                {filteredStudents.map((st) => (
-                  <button
-                    key={`${st.code}::${st.deviceId}`}
-                    type="button"
-                    className="mon-student-card"
-                    onClick={() => {
-                      setSelectedKey(`${st.code}::${st.deviceId}`);
-                      setDossierTab("modules");
-                    }}
-                  >
-                    <div className="mon-student-top">
-                      <div className="mon-student-name-row">
-                        <span className={`km-online-dot ${st.isOnline ? "is-live" : ""}`} />
-                        <span className="mon-student-name">{st.displayName}</span>
+                {filteredStudents.map((st) => {
+                  const sid = `${st.code}::${st.deviceId}`;
+                  const pb = progressByStudent.get(sid) ?? computeStudentProgress(st, curriculum);
+                  const shownChips = pb.activeSections.slice(0, 4);
+                  const extraChips = Math.max(0, pb.activeSections.length - shownChips.length);
+                  return (
+                    <button
+                      key={sid}
+                      type="button"
+                      className="mon-student-card"
+                      onClick={() => {
+                        setSelectedKey(sid);
+                        setDossierTab("modules");
+                      }}
+                    >
+                      <div className="mon-student-top">
+                        <div className="mon-student-name-row">
+                          <span className={`km-online-dot ${st.isOnline ? "is-live" : ""}`} />
+                          <span className="mon-student-name">{st.displayName}</span>
+                        </div>
+                        <span className={`mon-status-pill ${st.isOnline ? "is-live" : ""}`}>
+                          {st.isOnline ? "Онлайн" : formatRelativeTime(st.lastSeenAt)}
+                        </span>
                       </div>
-                      <span className={`mon-status-pill ${st.isOnline ? "is-live" : ""}`}>
-                        {st.isOnline ? "Онлайн" : formatRelativeTime(st.lastSeenAt)}
-                      </span>
-                    </div>
 
-                    <div className="mon-chip-row">
-                      <span className="km-device-chip">{st.code}</span>
-                      {st.deviceLabel && <span className="km-device-chip">{st.deviceLabel}</span>}
-                      {st.ip && <span className="km-device-chip">{st.ip}</span>}
-                    </div>
-
-                    {st.currentActivity && (
-                      <div className="mon-student-act">
-                        {st.isOnline ? "Сейчас: " : "Последнее: "}
-                        <strong>{st.currentActivity}</strong>
+                      <div className="mon-chip-row">
+                        <span className="km-device-chip">{st.code}</span>
+                        {st.deviceLabel && <span className="km-device-chip">{st.deviceLabel}</span>}
+                        {st.ip && <span className="km-device-chip">{st.ip}</span>}
                       </div>
-                    )}
 
-                    <div className="mon-student-counters">
-                      <span>
-                        Модулей: <b>{st.progressSummary.completedLessons}</b>
-                      </span>
-                      <span>
-                        Шагов: <b>{st.progressSummary.completedSteps}</b>
-                      </span>
-                      <span>
-                        Быстрых: <b>{st.progressSummary.solvedQuick}</b>
-                      </span>
-                      <span>
-                        Реальных: <b>{st.progressSummary.solvedReal}</b>
-                      </span>
-                      <span>
-                        Сегодня: <b>{st.todayActions}</b>
-                      </span>
-                    </div>
-                  </button>
-                ))}
+                      {st.currentActivity && (
+                        <div className="mon-student-act">
+                          {st.isOnline ? "Сейчас: " : "Последнее: "}
+                          <strong>{st.currentActivity}</strong>
+                        </div>
+                      )}
+
+                      <div className="mon-card-progress">
+                        <div className="mon-card-progress-row">
+                          <span className="mon-card-progress-label">Общий прогресс</span>
+                          <span className="mon-card-progress-pct">
+                            {pb.overall.isEstimated ? "~" : ""}
+                            {pb.overall.pct}%
+                          </span>
+                        </div>
+                        <div className="mon-bar">
+                          <div
+                            className={`mon-bar-fill ${pb.overall.pct >= 100 ? "is-done" : ""}`}
+                            style={{ width: `${pb.overall.pct}%` }}
+                          />
+                        </div>
+                        {shownChips.length > 0 && (
+                          <div className="mon-sec-chips">
+                            {shownChips.map((sec) => (
+                              <span
+                                key={sec.key}
+                                className={`mon-sec-chip ${sectionColorClass(sec.sectionId)}`}
+                              >
+                                <span className="mon-sec-dot" />
+                                <span className="mon-sec-chip-name">{sec.headerTitle}</span>
+                                <b>{sec.pct}%</b>
+                              </span>
+                            ))}
+                            {extraChips > 0 && (
+                              <span className="mon-sec-chip is-more">+{extraChips}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mon-student-counters">
+                        <span>
+                          Модулей: <b>{st.progressSummary.completedLessons}</b>
+                        </span>
+                        <span>
+                          Шагов: <b>{st.progressSummary.completedSteps}</b>
+                        </span>
+                        <span>
+                          Быстрых: <b>{st.progressSummary.solvedQuick}</b>
+                        </span>
+                        <span>
+                          Реальных: <b>{st.progressSummary.solvedReal}</b>
+                        </span>
+                        <span>
+                          Сегодня: <b>{st.todayActions}</b>
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )
           ) : (

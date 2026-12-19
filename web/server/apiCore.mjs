@@ -3331,6 +3331,7 @@ export function createApiMiddleware() {
 
         for (const rec of keys) {
           const isAdminRec = rec.role === "root_admin" || rec.role === "admin";
+          const accessCfg = sanitizeAccessConfig(rec.access, rec.role);
           const entry = ensurePresenceEntry(rec.code);
           const devicesMap = entry.devices || {};
           const activations = Array.isArray(rec.activations) ? rec.activations : [];
@@ -3440,6 +3441,7 @@ export function createApiMiddleware() {
               todayActions: pDev.todayDate === today ? Number(pDev.todayActions || 0) : 0,
               currentActivity: pDev.currentActivity || "",
               progressSummary: summaryObj,
+              allowedTracks: accessCfg.allowedTracks,
               modules,
               solvedQuickList,
               solvedRealList,

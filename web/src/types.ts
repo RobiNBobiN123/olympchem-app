@@ -550,6 +550,7 @@ export interface MonitoringStudentRecord {
   todayActions: number;
   currentActivity: string;
   progressSummary: KeyProgressSummary;
+  allowedTracks?: string[];
   modules: MonitoringModuleProgress[];
   solvedQuickList: MonitoringQuickItem[];
   solvedRealList: MonitoringRealItem[];
