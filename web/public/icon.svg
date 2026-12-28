@@ -1,5 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="30" fill="#58CC02"/>
-  <path d="M50 24h28v10H72v18l24 38c4 6 0 14-8 14H40c-8 0-12-8-8-14l24-38V34h-6V24z" fill="#FFFFFF"/>
-  <path d="M40 82h48l8 12c2 3 0 8-4 8H36c-4 0-6-5-4-8l8-12z" fill="#89E219"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><title>Valent</title><rect width="100" height="100" fill="#F0FAFF"/><g transform="translate(6.5 12.038171428571431) scale(0.4142857142857143)">
+
+<path fill="#69C9FF" d="M68 162 5.5 58C-6 38 1.5 15 21 5S65 1 77 20L142 126Z"/>
+<path fill="#1094E1" d="M142 162 204.5 58C216 38 208.5 15 189 5S145 1 133 20L68 126Z"/>
+<path fill="#06487F" d="M105 66 142 124C159 151 139 183 105 183S51 151 68 124Z"/>
+<circle fill="#FFFFFF" cx="88.7" cy="139.5" r="10.5"/>
+<circle fill="#FFFFFF" cx="121.3" cy="139.5" r="10.5"/>
+</g></svg>

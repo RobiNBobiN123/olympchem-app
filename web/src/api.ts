@@ -25,7 +25,7 @@ import {
 } from "./types";
 
 export const ROOT_ADMIN_KEY = "KELIF-ROOT-2026-CHEM9";
-export const DEFAULT_NATIVE_API_BASE_URL = "https://moderately-modern-wasp.cloudpub.ru";
+export const DEFAULT_NATIVE_API_BASE_URL = "https://kruzhok-studio.ru";
 
 const API_BASE_OVERRIDE_KEY = "olympchem_api_base_url_v1";
 const LOCAL_KEYS_STORAGE = "olympchem_local_keys_v1";

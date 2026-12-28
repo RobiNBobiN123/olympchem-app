@@ -1,44 +1,65 @@
-import { useEffect, useMemo, useRef } from "react";
-import { Check, Lock } from "lucide-react";
-import { ALL_GRADES } from "../access";
-import { AllowedGrade, GradeLevel, Lesson } from "../types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LocateFixed, Lock, Play, Star } from "lucide-react";
+import {
+  connectors,
+  formatDecimalComma,
+  NodeCenter,
+  pluralizeSteps,
+  pluralizeTasks,
+  rowHeight,
+  sectionIdToOhTheme,
+} from "../pathKit/path";
+import { AttachedScene, attachScene } from "../pathKit/scene";
+import { AllowedGrade, GradeLevel, Lesson, SectionId } from "../types";
 
 interface WindingPathProps {
   trackId: string;
-  sectionId: string;
+  sectionId: SectionId;
   lessons: Lesson[];
   completedSteps: Record<string, number[]>;
   gradeFilter: GradeLevel;
-  allowedGrades?: AllowedGrade[];
-  onChangeGradeFilter: (next: GradeLevel) => void;
+  hasGradeFilter: boolean;
+  isGradeRestricted: boolean;
+  allowedGrades: AllowedGrade[];
   onSelectLesson: (lesson: Lesson) => void;
   onSwipeNext: () => void;
   onSwipePrev: () => void;
-  scrollHostRef: React.RefObject<HTMLElement | null>;
+  onScrollStart?: () => void;
+  locateSignal: number;
+  loadingLessonId?: string | null;
 }
 
-const CANVAS_W = 360;
-const X_LEFT = 82;
-const X_RIGHT = 278;
-const ROW_H = 158;
-const PAD_BOT = 96;
-
-interface NodePos {
-  lesson: Lesson;
-  x: number;
-  y: number;
-  isLeft: boolean;
-  stepsDone: number;
-  totalSteps: number;
-  pct: number;
-}
-
-function pluralizeTasks(n: number): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return `${n} задача`;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} задачи`;
-  return `${n} задач`;
+function WaveLiquid({ pct }: { pct: number }) {
+  if (pct <= 0) return <span className="oh-fluid" aria-hidden="true" />;
+  const y = 100 - pct;
+  return (
+    <span className="oh-fluid" aria-hidden="true">
+      <span className="oh-surface">
+        <span className="oh-wave">
+          <svg viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true">
+            <path
+              fill="var(--liquid)"
+              d={`M0 ${y}q25-7 50 0t50 0t50 0t50 0V104H0Z`}
+            />
+            <path
+              fill="var(--accent)"
+              d={`M0 ${y + 5}q25 6 50 0t50 0t50 0t50 0V104H0Z`}
+            />
+            <g transform="translate(0 0)" fill="white" opacity=".55">
+              <circle cx="25" cy="73" r="3.1" />
+              <circle cx="32" cy="81" r="1.9" />
+              <circle cx="78" cy="65" r="2.4" />
+            </g>
+            <g transform="translate(100 0)" fill="white" opacity=".55">
+              <circle cx="25" cy="73" r="3.1" />
+              <circle cx="32" cy="81" r="1.9" />
+              <circle cx="78" cy="65" r="2.4" />
+            </g>
+          </svg>
+        </span>
+      </span>
+    </span>
+  );
 }
 
 export function WindingPath({
@@ -47,90 +68,297 @@ export function WindingPath({
   lessons,
   completedSteps,
   gradeFilter,
-  allowedGrades = ALL_GRADES,
-  onChangeGradeFilter,
+  hasGradeFilter,
+  isGradeRestricted,
+  allowedGrades,
   onSelectLesson,
   onSwipeNext,
   onSwipePrev,
-  scrollHostRef,
+  onScrollStart,
+  locateSignal,
+  loadingLessonId = null,
 }: WindingPathProps) {
+  const sceneRef = useRef<HTMLDivElement | null>(null);
+  const attachedSceneRef = useRef<AttachedScene | null>(null);
+  const mapRef = useRef<HTMLDivElement | null>(null);
+  const routeRef = useRef<HTMLDivElement | null>(null);
+  const linksRef = useRef<SVGSVGElement | null>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const onScrollStartRef = useRef(onScrollStart);
+  onScrollStartRef.current = onScrollStart;
 
-  const allowedGradesSet = useMemo(() => new Set<string>(allowedGrades), [allowedGrades]);
-  const isGradeRestricted = allowedGrades.length < ALL_GRADES.length;
+  const swayState = useRef({ lastY: 0, tilt: 0, rate: 0, frame: 0 });
+  const isLocatingRef = useRef(false);
+  const locateTimerRef = useRef<number | null>(null);
+  const tapTimerRef = useRef<number | null>(null);
+  const mountedFilterRef = useRef<string>(`${trackId}:${sectionId}:${gradeFilter}`);
+  const prevLocateSignalRef = useRef(locateSignal);
 
-  const accessLessons = useMemo(() => {
-    if (!isGradeRestricted) return lessons;
-    return lessons.filter(
-      (l) => !l.gradeLevel || l.gradeLevel === "all" || allowedGradesSet.has(l.gradeLevel)
-    );
-  }, [lessons, isGradeRestricted, allowedGradesSet]);
+  const [showReturn, setShowReturn] = useState(false);
+  const [tapLessonId, setTapLessonId] = useState<string | null>(null);
 
-  const gradeOptions = useMemo<GradeLevel[]>(() => {
-    const found = new Set<GradeLevel>();
-    for (const l of accessLessons) {
-      if (l.gradeLevel && l.gradeLevel !== "all") found.add(l.gradeLevel);
-    }
-    const ordered: GradeLevel[] = [];
-    if (found.has("8")) ordered.push("8");
-    if (found.has("9")) ordered.push("9");
-    if (found.has("10")) ordered.push("10");
-    if (found.has("11")) ordered.push("11");
-    return ordered;
-  }, [accessLessons]);
-
-  const hasGradeBar = gradeOptions.length > 1;
-  const hintTop = hasGradeBar && isGradeRestricted ? 86 : hasGradeBar || isGradeRestricted ? 56 : 16;
-  const padTop = hasGradeBar && isGradeRestricted ? 178 : hasGradeBar || isGradeRestricted ? 148 : 108;
-
-  const visibleLessons = useMemo(() => {
-    if (gradeOptions.length === 0 || gradeFilter === "all") return accessLessons;
-    const filterNum = Number(gradeFilter);
-    return accessLessons.filter((l) => {
-      if (!l.gradeLevel || l.gradeLevel === "all") return true;
-      if (trackId === "zero_munic" && Number.isFinite(filterNum)) {
-        return Number(l.gradeLevel) <= filterNum;
-      }
-      return l.gradeLevel === gradeFilter;
-    });
-  }, [accessLessons, gradeOptions.length, gradeFilter, trackId]);
-
-  const totalH = Math.max(460, padTop + Math.max(visibleLessons.length - 1, 0) * ROW_H + PAD_BOT);
-
-  const positions = useMemo<NodePos[]>(() => {
-    const n = visibleLessons.length;
-    return visibleLessons.map((lesson, idx) => {
-      const revRow = n - 1 - idx;
-      const isLeft = idx % 2 === 0;
-      const x = isLeft ? X_LEFT : X_RIGHT;
-      const y = padTop + revRow * ROW_H;
+  const items = useMemo(() => {
+    return lessons.map((lesson) => {
       const totalSteps = Math.max(1, lesson.steps.length || lesson.stepCount || 1);
       const doneArr = completedSteps[lesson.id] ?? [];
       const stepsDone = Math.min(totalSteps, new Set(doneArr).size);
       const pct = Math.round((stepsDone / totalSteps) * 100);
-      return { lesson, x, y, isLeft, stepsDone, totalSteps, pct };
+      return { lesson, stepsDone, totalSteps, pct };
     });
-  }, [visibleLessons, completedSteps, padTop]);
+  }, [lessons, completedSteps]);
 
-  const activeNodeIdx = useMemo(() => {
-    const partial = positions.findIndex((p) => p.pct > 0 && p.pct < 100);
+  const focusIdx = useMemo(() => {
+    if (items.length === 0) return -1;
+    const partial = items.findIndex((x) => x.pct > 0 && x.pct < 100);
     if (partial !== -1) return partial;
-    const firstTodo = positions.findIndex((p) => p.pct === 0);
+    const firstTodo = items.findIndex((x) => x.pct === 0);
     if (firstTodo !== -1) return firstTodo;
-    return Math.max(0, positions.length - 1);
-  }, [positions]);
+    return items.length - 1;
+  }, [items]);
+
+  const focusLessonId = focusIdx >= 0 ? items[focusIdx].lesson.id : null;
+  const focusIdxRef = useRef(focusIdx);
+  focusIdxRef.current = focusIdx;
+
+  const updateReturnBtn = useCallback(() => {
+    const map = mapRef.current;
+    const route = routeRef.current;
+    if (!map || !route || focusIdxRef.current < 0) {
+      setShowReturn(false);
+      return;
+    }
+    const activeEl = route.querySelector<HTMLElement>(".oh-module.is-active");
+    if (!activeEl) {
+      setShowReturn(false);
+      return;
+    }
+    const mapRect = map.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    const centerY = elRect.top + elRect.height / 2 - mapRect.top;
+    const visible = centerY > 14 && centerY < mapRect.height - 14;
+    setShowReturn(!visible);
+  }, []);
+
+  const drawLayout = useCallback(() => {
+    const map = mapRef.current;
+    const route = routeRef.current;
+    const svg = linksRef.current;
+    if (!map || !route || !svg) return;
+
+    const isPhysicalRe = trackId === "vsosh_re" && sectionId === "physical";
+    route.style.setProperty("--row", `${rowHeight(map.clientHeight, isPhysicalRe)}px`);
+
+    const w = route.clientWidth;
+    const h = route.offsetHeight;
+    svg.setAttribute("width", String(w));
+    svg.setAttribute("height", String(h));
+
+    const buttons = Array.from(route.querySelectorAll<HTMLElement>(".oh-module"));
+    if (buttons.length < 2 || w <= 0) {
+      svg.innerHTML = "";
+      updateReturnBtn();
+      return;
+    }
+
+    const centers: NodeCenter[] = [];
+    for (const btn of buttons) {
+      const node = btn.querySelector<HTMLElement>(".oh-node");
+      if (!node) continue;
+      centers.push({
+        x: node.offsetLeft,
+        y: btn.offsetTop + node.offsetTop + node.offsetHeight / 2,
+        radius: node.offsetHeight / 2,
+        rowTop: btn.offsetTop,
+        active: btn.classList.contains("is-active"),
+      });
+    }
+
+    if (centers.length < 2) {
+      svg.innerHTML = "";
+      updateReturnBtn();
+      return;
+    }
+
+    try {
+      const list = connectors(w, centers);
+      svg.innerHTML = list
+        .map(
+          (c) =>
+            `<path d="${c.ribbon}" stroke="var(--pathway)" stroke-width="18" stroke-linecap="round" fill="none"/>` +
+            `<path d="${c.guide}" stroke="var(--guide)" stroke-width="3" stroke-dasharray="5 8" stroke-linecap="round" fill="none"/>` +
+            `<path d="${c.tip}" transform="${c.tipTransform}" stroke="var(--guideEnd)" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" fill="none"/>`
+        )
+        .join("");
+    } catch {
+      svg.innerHTML = "";
+    }
+    updateReturnBtn();
+  }, [trackId, sectionId, updateReturnBtn]);
+
+  const locate = useCallback(
+    (smooth: boolean) => {
+      const map = mapRef.current;
+      const route = routeRef.current;
+      if (!map || !route || focusIdxRef.current < 0) return;
+      const el = route.querySelector<HTMLElement>(".oh-module.is-active");
+      if (!el) return;
+      const y =
+        focusIdxRef.current < 2 && map.clientHeight > 410
+          ? map.scrollHeight
+          : route.offsetTop + el.offsetTop + el.offsetHeight / 2 - map.clientHeight * 0.55;
+      isLocatingRef.current = true;
+      if (locateTimerRef.current !== null) {
+        window.clearTimeout(locateTimerRef.current);
+      }
+      map.scrollTo({
+        top: Math.max(0, y),
+        behavior: smooth ? "smooth" : "instant",
+      });
+      swayState.current.lastY = map.scrollTop;
+      locateTimerRef.current = window.setTimeout(() => {
+        isLocatingRef.current = false;
+        locateTimerRef.current = null;
+        if (mapRef.current) swayState.current.lastY = mapRef.current.scrollTop;
+      }, smooth ? 420 : 120);
+      updateReturnBtn();
+      requestAnimationFrame(updateReturnBtn);
+    },
+    [updateReturnBtn]
+  );
+
+  // Attach / update full-bleed atmospheric SVG scene
+  const ohTheme = sectionIdToOhTheme(sectionId);
+  useEffect(() => {
+    const host = sceneRef.current;
+    const scroller = mapRef.current;
+    if (!host || !scroller) return;
+    if (!attachedSceneRef.current) {
+      attachedSceneRef.current = attachScene(host, scroller, ohTheme);
+    } else {
+      attachedSceneRef.current.update(ohTheme);
+    }
+  }, [ohTheme]);
 
   useEffect(() => {
-    const host = scrollHostRef.current;
-    if (!host || positions.length === 0) return;
-    const active = positions[activeNodeIdx];
-    const maxScroll = Math.max(0, totalH - host.clientHeight);
-    const targetTop =
-      activeNodeIdx <= 2
-        ? maxScroll
-        : Math.max(0, Math.min(maxScroll, active.y - host.clientHeight * 0.48));
-    host.scrollTo({ top: targetTop, behavior: "auto" });
-  }, [trackId, sectionId, positions.length, totalH]);
+    return () => {
+      attachedSceneRef.current?.destroy();
+      attachedSceneRef.current = null;
+      if (swayState.current.frame) {
+        cancelAnimationFrame(swayState.current.frame);
+      }
+      if (locateTimerRef.current !== null) {
+        window.clearTimeout(locateTimerRef.current);
+      }
+      if (tapTimerRef.current !== null) {
+        window.clearTimeout(tapTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Re-measure connectors on layout/content/resize changes
+  useEffect(() => {
+    const map = mapRef.current;
+    const route = routeRef.current;
+    if (!map || !route) return;
+    drawLayout();
+    const roRoute = new ResizeObserver(() => drawLayout());
+    const roMap = new ResizeObserver(() => {
+      const nearBottom = map.scrollHeight - map.scrollTop - map.clientHeight < 130;
+      drawLayout();
+      if (nearBottom) map.scrollTop = map.scrollHeight;
+    });
+    roRoute.observe(route);
+    roMap.observe(map);
+    return () => {
+      roRoute.disconnect();
+      roMap.disconnect();
+    };
+  }, [drawLayout, items.length, focusLessonId]);
+
+  // Initial scroll + font-ready layout alignment (NOT re-run when completedSteps changes!)
+  useEffect(() => {
+    const key = `${trackId}:${sectionId}:${gradeFilter}`;
+    const prevKey = mountedFilterRef.current;
+    const isFilterOnlyChange =
+      prevKey.startsWith(`${trackId}:${sectionId}:`) && prevKey !== key;
+    mountedFilterRef.current = key;
+
+    const raf = requestAnimationFrame(() => {
+      drawLayout();
+      locate(false);
+      if (mapRef.current) swayState.current.lastY = mapRef.current.scrollTop;
+    });
+
+    if (isFilterOnlyChange && routeRef.current) {
+      routeRef.current.classList.remove("is-refilter");
+      void routeRef.current.offsetWidth;
+      routeRef.current.classList.add("is-refilter");
+      window.setTimeout(() => routeRef.current?.classList.remove("is-refilter"), 245);
+    }
+
+    return () => cancelAnimationFrame(raf);
+  }, [trackId, sectionId, gradeFilter, drawLayout, locate]);
+
+  useEffect(() => {
+    let alive = true;
+    document.fonts?.ready.then(() => {
+      if (!alive) return;
+      drawLayout();
+      locate(false);
+      if (mapRef.current) swayState.current.lastY = mapRef.current.scrollTop;
+    });
+    return () => {
+      alive = false;
+    };
+  }, [drawLayout, locate]);
+
+  // Re-tapping «Путь» bottom nav scrolls smoothly back to active module
+  useEffect(() => {
+    if (locateSignal === prevLocateSignalRef.current) return;
+    prevLocateSignalRef.current = locateSignal;
+    locate(true);
+  }, [locateSignal, locate]);
+
+  // Liquid spring-inertia sway on scroll + return button visibility
+  useEffect(() => {
+    const map = mapRef.current;
+    const route = routeRef.current;
+    if (!map || !route) return;
+
+    const settle = () => {
+      const s = swayState.current;
+      s.rate += (0 - s.tilt) * 0.085;
+      s.rate *= 0.85;
+      s.tilt += s.rate;
+      if (Math.abs(s.tilt) + Math.abs(s.rate) < 0.05) {
+        s.rate = 0;
+        s.tilt = 0;
+        s.frame = 0;
+        route.style.setProperty("--sway", "0deg");
+        return;
+      }
+      s.frame = requestAnimationFrame(settle);
+      const swayDeg = Math.max(-15, Math.min(15, s.tilt * 1.45));
+      route.style.setProperty("--sway", `${swayDeg.toFixed(2)}deg`);
+    };
+
+    const onScroll = () => {
+      onScrollStartRef.current?.();
+      updateReturnBtn();
+      const s = swayState.current;
+      const delta = map.scrollTop - s.lastY;
+      s.lastY = map.scrollTop;
+      if (isLocatingRef.current || Math.abs(delta) > 420 || delta === 0) return;
+      const impulse = Math.max(-80, Math.min(80, delta));
+      s.rate = Math.max(-7.5, Math.min(7.5, s.rate + impulse * 0.16));
+      if (!s.frame) s.frame = requestAnimationFrame(settle);
+    };
+
+    map.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      map.removeEventListener("scroll", onScroll);
+    };
+  }, [updateReturnBtn]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     const t = e.touches[0];
@@ -149,295 +377,124 @@ export function WindingPath({
     }
   };
 
+  const handleClickModule = (lesson: Lesson) => {
+    if (tapTimerRef.current !== null) {
+      window.clearTimeout(tapTimerRef.current);
+    }
+    setTapLessonId(lesson.id);
+    tapTimerRef.current = window.setTimeout(() => {
+      tapTimerRef.current = null;
+      setTapLessonId((prev) => (prev === lesson.id ? null : prev));
+    }, 520);
+    onSelectLesson(lesson);
+  };
+
   return (
     <div
-      className="path-wrap"
-      style={{ height: `${totalH}px` }}
+      className="oh-canvas"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {hasGradeBar && (
-        <div className="path-grade-sticky">
-          <div className="grade-filter-bar" data-testid="path-grade-filter">
-            <button
-              type="button"
-              className={`grade-pill ${gradeFilter === "all" ? "is-active" : ""}`}
-              onClick={() => onChangeGradeFilter("all")}
-            >
-              Все
-            </button>
-            {gradeOptions.map((gl) => (
-              <button
-                key={gl}
-                type="button"
-                data-testid={`path-grade-${gl}`}
-                className={`grade-pill ${gradeFilter === gl ? "is-active" : ""}`}
-                onClick={() => onChangeGradeFilter(gl)}
-              >
-                {gl} кл
-              </button>
-            ))}
+      <div ref={sceneRef} className="oh-scene" aria-hidden="true" />
+
+      <div ref={mapRef} className="oh-map-scroll">
+        {isGradeRestricted && (
+          <div className="oh-wrap">
+            <div className="oh-access-note">
+              <Lock size={13} strokeWidth={2.2} aria-hidden="true" />
+              <span>Доступны классы: {allowedGrades.join(", ")}</span>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {isGradeRestricted && (
-        <div
-          className="path-access-note"
-          style={{
-            top: hasGradeBar ? 54 : 12,
-            left: "50%",
-            transform: "translateX(-50%)",
-            width: "max-content",
-          }}
-          data-testid="path-grade-access-note"
-        >
-          <Lock size={12} />
-          <span>По тарифу открыты классы: {allowedGrades.join(", ")}</span>
-        </div>
-      )}
+        <div ref={routeRef} className="oh-wrap oh-route">
+          <svg ref={linksRef} className="oh-links" aria-hidden="true" />
 
-      <div className="path-hint-top" style={{ top: hintTop }}>
-        {visibleLessons.length > 0
-          ? "Поднимайся снизу вверх или жми «>» для смены раздела"
-          : "В этом разделе пока нет модулей"}
+          {items.length === 0 ? (
+            <div className="oh-empty">
+              {isGradeRestricted
+                ? "В этом разделе нет модулей для вашего класса."
+                : "Нет модулей для выбранного фильтра."}
+            </div>
+          ) : (
+            items.map(({ lesson, totalSteps, pct }) => {
+              const isActive = lesson.id === focusLessonId;
+              const isTapped = lesson.id === tapLessonId;
+              const isLoading = loadingLessonId === lesson.id;
+              const showPctBadge = isActive && pct > 0;
+              const countLabel =
+                lesson.problemCount > 0
+                  ? pluralizeTasks(lesson.problemCount)
+                  : pluralizeSteps(totalSteps);
+              const diffLabel = formatDecimalComma(lesson.avgDifficulty);
+              const actionPrefix = isActive ? (pct > 0 ? "Продолжить. " : "Начать. ") : "";
+              const actionText = pct === 100 ? "Повторить" : pct > 0 ? "Продолжить" : "Начать";
+              const showGradeTag =
+                hasGradeFilter &&
+                gradeFilter === "all" &&
+                lesson.gradeLevel &&
+                lesson.gradeLevel !== "all";
+
+              return (
+                <button
+                  key={lesson.id}
+                  type="button"
+                  data-testid={`lesson-node-${lesson.id}`}
+                  data-pct={pct}
+                  aria-current={isActive ? "step" : undefined}
+                  aria-label={`${actionPrefix}Модуль ${lesson.index}. ${lesson.title}. ${countLabel}. Сложность ${diffLabel}. Прогресс ${pct}%`}
+                  className={`oh-module ${isActive ? "is-active" : ""} ${
+                    isTapped ? "is-tap" : ""
+                  } ${isLoading ? "is-loading" : ""}`}
+                  onClick={() => handleClickModule(lesson)}
+                >
+                  <span className="oh-node">
+                    <span className={`oh-node-shell ${showPctBadge ? "has-pct" : ""}`}>
+                      {isTapped ? <span className="oh-ripple" aria-hidden="true" /> : null}
+                      <WaveLiquid pct={pct} />
+                      <span className="oh-num">{lesson.index}</span>
+                      {showPctBadge ? <span className="oh-fraction">{pct}%</span> : null}
+                    </span>
+                  </span>
+
+                  <span className="oh-copy">
+                    <span className="oh-name">{lesson.title}</span>
+                    <span className="oh-meta">
+                      {showGradeTag ? (
+                        <span className="oh-grade">{lesson.gradeLevel} кл.</span>
+                      ) : null}
+                      <span>{countLabel}</span>
+                      <span className="oh-score">
+                        {diffLabel}
+                        <Star size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+                      </span>
+                    </span>
+                    {isActive ? (
+                      <span className="oh-actionline">
+                        <span className="oh-resume">
+                          <Play size={13} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+                          {actionText}
+                        </span>
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
       </div>
 
-      <svg
-        className="path-svg"
-        viewBox={`0 0 ${CANVAS_W} ${totalH}`}
-        height={totalH}
-        aria-hidden="true"
+      <button
+        type="button"
+        className="oh-return"
+        hidden={!showReturn || items.length === 0}
+        data-testid="oh-return-btn"
+        onClick={() => locate(true)}
       >
-        <defs>
-          <marker
-            id="arrow-done"
-            markerWidth="12"
-            markerHeight="12"
-            refX="9"
-            refY="6"
-            orient="auto"
-            markerUnits="userSpaceOnUse"
-          >
-            <path d="M 1 2 L 10 6 L 1 10 L 3.4 6 Z" fill="var(--sec-accent)" />
-          </marker>
-          <marker
-            id="arrow-todo"
-            markerWidth="12"
-            markerHeight="12"
-            refX="9"
-            refY="6"
-            orient="auto"
-            markerUnits="userSpaceOnUse"
-          >
-            <path d="M 1 2 L 10 6 L 1 10 L 3.4 6 Z" fill="#94A3B8" />
-          </marker>
-        </defs>
-
-        {positions.slice(0, -1).map((curr, idx) => {
-          const next = positions[idx + 1];
-          const isCompletedSegment = curr.pct === 100;
-          const dir = curr.isLeft ? 1 : -1;
-
-          // Cubic S-curve sweeping laterally out from curr (outside active halo) and curving cleanly up into next
-          const sx = curr.x + dir * 35;
-          const sy = curr.y - 45;
-          const c1x = curr.x + dir * 134;
-          const c1y = curr.y - 34;
-          const c2x = next.x - dir * 18;
-          const c2y = next.y + 104;
-          const ex = next.x - dir * 18;
-          const ey = next.y + 52;
-
-          return (
-            <path
-              key={`${curr.lesson.id}->${next.lesson.id}`}
-              d={`M ${sx} ${sy} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${ex} ${ey}`}
-              fill="none"
-              stroke={isCompletedSegment ? "var(--sec-accent)" : "#94A3B8"}
-              strokeWidth={isCompletedSegment ? 3.5 : 3}
-              strokeDasharray={isCompletedSegment ? undefined : "7 6"}
-              strokeLinecap="round"
-              markerEnd={isCompletedSegment ? "url(#arrow-done)" : "url(#arrow-todo)"}
-            />
-          );
-        })}
-      </svg>
-
-      {positions.map((node, idx) => {
-        const isDone = node.pct === 100;
-        const isPartial = node.pct > 0 && node.pct < 100;
-        const isCurrentTarget = idx === activeNodeIdx;
-        const stateClass = isDone ? "is-done" : isPartial ? "is-partial" : "is-todo";
-
-        const clipCircleId = `circle-clip-${sectionId}-${node.lesson.index}`;
-        const clipLiquidId = `liquid-clip-${sectionId}-${node.lesson.index}`;
-        const waterY = 75.5 - (71 * node.pct) / 100;
-        const wavePath = `M -10 ${waterY} Q 15 ${waterY - 4}, 40 ${waterY} T 90 ${waterY} L 90 90 L -10 90 Z`;
-
-        const labelLeft = node.isLeft ? node.x + 54 : 16;
-
-        return (
-          <div key={node.lesson.id}>
-            <div
-              className={`node-anchor ${stateClass}`}
-              style={{ left: `${node.x}px`, top: `${node.y}px` }}
-            >
-              <button
-                type="button"
-                className="node-btn"
-                data-testid={`lesson-node-${node.lesson.index}`}
-                onClick={() => onSelectLesson(node.lesson)}
-                aria-label={`Модуль ${node.lesson.index}: ${node.lesson.title}, выполнено ${node.pct}%`}
-              >
-                {isCurrentTarget && !isDone && <span className="node-active-halo" aria-hidden="true" />}
-
-                <svg className="node-face-svg" viewBox="0 0 80 80" aria-hidden="true">
-                  <defs>
-                    <clipPath id={clipCircleId}>
-                      <circle cx="40" cy="40" r="35.5" />
-                    </clipPath>
-                    {isPartial && (
-                      <clipPath id={clipLiquidId}>
-                        <path d={wavePath} />
-                      </clipPath>
-                    )}
-                  </defs>
-
-                  {isDone ? (
-                    <>
-                      <circle
-                        cx="40"
-                        cy="40"
-                        r="37"
-                        fill="var(--sec-accent)"
-                        stroke="var(--sec-dark)"
-                        strokeWidth="3"
-                      />
-                      <path
-                        d="M 18 28 A 25 25 0 0 1 42 12"
-                        fill="none"
-                        stroke="rgba(255,255,255,0.42)"
-                        strokeWidth="4.5"
-                        strokeLinecap="round"
-                      />
-                      <text
-                        x="40"
-                        y="41.5"
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fill="#FFFFFF"
-                        fontFamily="var(--font-display)"
-                        fontWeight="900"
-                        fontSize="27"
-                      >
-                        {node.lesson.index}
-                      </text>
-                    </>
-                  ) : isPartial ? (
-                    <>
-                      <circle cx="40" cy="40" r="37" fill="var(--surface)" />
-                      <g clipPath={`url(#${clipCircleId})`}>
-                        <path d={wavePath} fill="var(--sec-accent)" />
-                        <path
-                          d={`M -10 ${waterY} Q 15 ${waterY - 4}, 40 ${waterY} T 90 ${waterY}`}
-                          fill="none"
-                          stroke="var(--sec-bright)"
-                          strokeWidth="3"
-                        />
-                        <text
-                          x="40"
-                          y="41.5"
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fill="var(--ink)"
-                          fontFamily="var(--font-display)"
-                          fontWeight="900"
-                          fontSize="27"
-                        >
-                          {node.lesson.index}
-                        </text>
-                        <g clipPath={`url(#${clipLiquidId})`}>
-                          <text
-                            x="40"
-                            y="41.5"
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fill="#FFFFFF"
-                            fontFamily="var(--font-display)"
-                            fontWeight="900"
-                            fontSize="27"
-                          >
-                            {node.lesson.index}
-                          </text>
-                        </g>
-                      </g>
-                      <circle
-                        cx="40"
-                        cy="40"
-                        r="37"
-                        fill="none"
-                        stroke="var(--sec-dark)"
-                        strokeWidth="3"
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <circle
-                        cx="40"
-                        cy="40"
-                        r="37"
-                        fill="var(--surface)"
-                        stroke={isCurrentTarget ? "var(--sec-accent)" : "var(--border-strong)"}
-                        strokeWidth={isCurrentTarget ? "3.2" : "3"}
-                      />
-                      <text
-                        x="40"
-                        y="41.5"
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fill={isCurrentTarget ? "var(--sec-ink)" : "var(--ink-muted)"}
-                        fontFamily="var(--font-display)"
-                        fontWeight="900"
-                        fontSize="27"
-                      >
-                        {node.lesson.index}
-                      </text>
-                    </>
-                  )}
-                </svg>
-
-                {isDone && (
-                  <span className="node-badge-check" aria-hidden="true">
-                    <Check size={13} strokeWidth={3.5} />
-                  </span>
-                )}
-              </button>
-            </div>
-
-            <button
-              type="button"
-              className={`node-label ${node.isLeft ? "on-right" : "on-left"}`}
-              style={{ left: `${labelLeft}px`, top: `${node.y}px` }}
-              onClick={() => onSelectLesson(node.lesson)}
-            >
-              {isCurrentTarget && !isDone && (
-                <span className="node-status-tag">
-                  {isPartial ? `В процессе · ${node.pct}%` : "Следующий модуль"}
-                </span>
-              )}
-              <span className="node-label-title">{node.lesson.title}</span>
-              <span className="node-label-meta">
-                {node.lesson.gradeLevel && node.lesson.gradeLevel !== "all" && (
-                  <span className="meta-pill is-grade">{node.lesson.gradeLevel} кл</span>
-                )}
-                <span className="meta-pill">{pluralizeTasks(node.lesson.problemCount)}</span>
-                <span className="meta-pill">{node.lesson.avgDifficulty.toFixed(1)}★</span>
-              </span>
-            </button>
-          </div>
-        );
-      })}
+        <LocateFixed size={19} strokeWidth={2.05} aria-hidden="true" />
+        К модулю
+      </button>
     </div>
   );
 }

@@ -1,7 +1,15 @@
-import { Lock } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { Check, Lock, Star, X } from "lucide-react";
+import {
+  formatDecimalComma,
+  pluralizeModules,
+  sectionIdToOhTheme,
+} from "../pathKit/path";
+import { SectionIcon } from "../pathKit/sectionIcons";
 import { SectionId, TrackData } from "../types";
 
 interface TrackSheetProps {
+  mode: "course" | "section";
   tracks: TrackData[];
   activeTrack: TrackData;
   activeSectionId: SectionId;
@@ -12,15 +20,8 @@ interface TrackSheetProps {
   onClose: () => void;
 }
 
-function pluralizeModules(n: number): string {
-  const m10 = n % 10;
-  const m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return `${n} модуль`;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return `${n} модуля`;
-  return `${n} модулей`;
-}
-
 export function TrackSheet({
+  mode,
   tracks,
   activeTrack,
   activeSectionId,
@@ -31,84 +32,161 @@ export function TrackSheet({
   onClose,
 }: TrackSheetProps) {
   const allowedSet = allowedTrackIds ? new Set(allowedTrackIds) : null;
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const dragStartY = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest(".oh-sheet-cap, .oh-sheet-handle") && !target.closest("button")) {
+      dragStartY.current = e.clientY;
+      panelRef.current?.setPointerCapture(e.pointerId);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartY.current == null || !panelRef.current) return;
+    const dy = Math.max(0, e.clientY - dragStartY.current);
+    panelRef.current.style.transform = `translateY(${dy}px)`;
+  };
+
+  const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartY.current == null || !panelRef.current) return;
+    const dy = e.clientY - dragStartY.current;
+    panelRef.current.style.transform = "";
+    dragStartY.current = null;
+    if (dy > 68) onClose();
+  };
+
+  const isCourse = mode === "course";
 
   return (
-    <div className="sheet-backdrop" onClick={onClose} role="presentation">
+    <div className="oh-sheet-backdrop" onClick={onClose} role="presentation">
       <div
-        className="sheet-panel"
+        ref={panelRef}
+        className="oh-sheet-panel"
         role="dialog"
         aria-modal="true"
-        aria-label="Выбор курса и раздела"
+        aria-labelledby="oh-sheet-title"
         onClick={(e) => e.stopPropagation()}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
       >
-        <div className="sheet-handle" />
-
-        <h2 className="sheet-h2">Курсы и треки</h2>
-        <div className="sheet-track-list">
-          {tracks.map((tr) => {
-            const unlocked = !allowedSet || allowedSet.has(tr.id);
-            return (
-              <button
-                key={tr.id}
-                type="button"
-                disabled={!unlocked}
-                data-testid={`sheet-track-${tr.id}`}
-                className={`sheet-option ${tr.id === activeTrack.id ? "is-active" : ""} ${
-                  !unlocked ? "is-locked" : ""
-                }`}
-                onClick={() => {
-                  if (unlocked) onSelectTrack(tr.id);
-                }}
-              >
-                <div>
-                  <div className="sheet-option-title">
-                    {tr.title} {!unlocked && <Lock size={13} style={{ marginLeft: 4 }} />}
-                  </div>
-                  <div className="sheet-option-sub">
-                    {unlocked ? tr.subtitle : "Не входит в текущий тариф ключа"}
-                  </div>
-                </div>
-                <span className="stat-chip">
-                  {unlocked ? tr.totalProblems : <Lock size={13} />}
-                </span>
-              </button>
-            );
-          })}
+        <div className="oh-sheet-handle" aria-hidden="true" />
+        <div className="oh-sheet-cap">
+          <h2 id="oh-sheet-title">{isCourse ? "Выбери курс" : "Выбери раздел"}</h2>
+          <button
+            type="button"
+            className="oh-sheet-dismiss"
+            aria-label="Закрыть"
+            onClick={onClose}
+          >
+            <X size={24} strokeWidth={2} aria-hidden="true" />
+          </button>
         </div>
 
-        <h2 className="sheet-h2">Разделы ({activeTrack.title})</h2>
-        <div className="sheet-track-list">
-          {activeTrack.sections.map((sec) => {
-            const totalSteps = sec.lessons.reduce(
-              (acc, l) => acc + Math.max(1, l.steps.length || l.stepCount || 1),
-              0
-            );
-            const doneSteps = sec.lessons.reduce((acc, l) => {
-              const len = Math.max(1, l.steps.length || l.stepCount || 1);
-              return acc + Math.min(len, new Set(completedSteps[l.id] ?? []).size);
-            }, 0);
-            const pct = totalSteps > 0 ? Math.round((doneSteps / totalSteps) * 100) : 0;
-            return (
-              <button
-                key={sec.id}
-                type="button"
-                data-testid={`sheet-sec-${sec.id}`}
-                className={`sheet-option ${sec.id === activeSectionId ? "is-active" : ""}`}
-                onClick={() => {
-                  onSelectSection(sec.id);
-                  onClose();
-                }}
-              >
-                <div>
-                  <div className="sheet-option-title">{sec.headerTitle}</div>
-                  <div className="sheet-option-sub">
-                    {pluralizeModules(sec.lessons.length)} · ср. сложность {sec.avgDifficulty.toFixed(1)}★
-                  </div>
-                </div>
-                <span className="stat-chip">{pct}%</span>
-              </button>
-            );
-          })}
+        <div className="oh-sheet-inside">
+          {isCourse ? (
+            <div>
+              {tracks.map((tr) => {
+                const unlocked = !allowedSet || allowedSet.has(tr.id);
+                const selected = tr.id === activeTrack.id;
+                return (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    disabled={!unlocked}
+                    aria-pressed={selected}
+                    data-testid={`sheet-track-${tr.id}`}
+                    className={`oh-option is-course ${!unlocked ? "is-locked" : ""}`}
+                    onClick={() => {
+                      if (!unlocked) return;
+                      onClose();
+                      if (!selected) onSelectTrack(tr.id);
+                    }}
+                  >
+                    <span className="oh-option-body">
+                      <strong>
+                        {tr.title}
+                        {!unlocked && <Lock size={14} strokeWidth={2.2} aria-hidden="true" />}
+                      </strong>
+                      <small>
+                        {unlocked ? tr.subtitle : "Не входит в текущий тариф ключа"}
+                      </small>
+                    </span>
+                    {selected && unlocked ? (
+                      <Check className="oh-option-check" size={20} strokeWidth={2.2} aria-hidden="true" />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div>
+              <p className="oh-sheet-subtitle">{activeTrack.title}</p>
+              {activeTrack.sections.map((sec) => {
+                const totalSteps = sec.lessons.reduce(
+                  (acc, l) => acc + Math.max(1, l.steps.length || l.stepCount || 1),
+                  0
+                );
+                const doneSteps = sec.lessons.reduce((acc, l) => {
+                  const len = Math.max(1, l.steps.length || l.stepCount || 1);
+                  return acc + Math.min(len, new Set(completedSteps[l.id] ?? []).size);
+                }, 0);
+                const pct = totalSteps > 0 ? Math.round((doneSteps / totalSteps) * 100) : 0;
+                const selected = sec.id === activeSectionId;
+                const ohTheme = sectionIdToOhTheme(sec.id);
+
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    aria-pressed={selected}
+                    data-oh-theme={ohTheme ?? undefined}
+                    data-testid={`sheet-sec-${sec.id}`}
+                    className="oh-option"
+                    onClick={() => {
+                      onClose();
+                      if (!selected) onSelectSection(sec.id);
+                    }}
+                  >
+                    <span className="oh-option-icon" aria-hidden="true">
+                      <SectionIcon sectionId={sec.id} size={25} strokeWidth={1.85} />
+                    </span>
+                    <span className="oh-option-body">
+                      <strong>{sec.shortName}</strong>
+                      <small>
+                        {pluralizeModules(sec.lessons.length)}
+                        {sec.avgDifficulty > 0 ? (
+                          <>
+                            {" · "}
+                            {formatDecimalComma(sec.avgDifficulty)}
+                            <Star size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+                          </>
+                        ) : null}
+                      </small>
+                    </span>
+                    {selected ? (
+                      <Check className="oh-option-check" size={20} strokeWidth={2.2} aria-hidden="true" />
+                    ) : null}
+                    <span className="oh-option-done">{pct}%</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>

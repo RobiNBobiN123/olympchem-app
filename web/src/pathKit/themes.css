@@ -1,0 +1,107 @@
+/* Attach data-oh-theme to the local path root or the portal panel. */
+[data-oh-theme='base'] {
+  --accent: #e9ad47;
+  --deep: #87551c;
+  --soft: #fff4dc;
+  --edge: #bc872f;
+  --liquid: #ffc563;
+  --glow: #f5d490;
+  --waterInk: #49300c;
+  --sky: #fff1d2;
+  --haze: #ffe5ae;
+  --land: #ffce7e;
+  --shadow: #f2a344;
+  --sun: #ffdf72;
+  --tone: #946023;
+  --tint: #fff9eb;
+}
+[data-oh-theme='inorganic'] {
+  --accent: #79d933;
+  --deep: #2b700d;
+  --soft: #effae7;
+  --edge: #52ae20;
+  --liquid: #a8e958;
+  --glow: #c6e8ac;
+  --waterInk: #153d0d;
+  --sky: #e1f6e5;
+  --haze: #c9eed7;
+  --land: #99e1b5;
+  --shadow: #54c6a2;
+  --sun: #c2ee8d;
+  --tone: #24734e;
+  --tint: #f5fcf5;
+}
+[data-oh-theme='physical'] {
+  --accent: #4ab6f1;
+  --deep: #125c94;
+  --soft: #e8f5fe;
+  --edge: #2b94cf;
+  --liquid: #88d3fe;
+  --glow: #b2ddfb;
+  --waterInk: #092f4f;
+  --sky: #def2ff;
+  --haze: #c2e8fc;
+  --land: #94d8fc;
+  --shadow: #63afe9;
+  --sun: #93edea;
+  --tone: #24639a;
+  --tint: #f2faff;
+}
+[data-oh-theme='organic'] {
+  --accent: #ac95ee;
+  --deep: #64439f;
+  --soft: #f3efff;
+  --edge: #9072da;
+  --liquid: #cabafa;
+  --glow: #d6c6fb;
+  --waterInk: #301858;
+  --sky: #ece7ff;
+  --haze: #dcd4fa;
+  --land: #c7b9f4;
+  --shadow: #9d89e7;
+  --sun: #f6cbfd;
+  --tone: #5b4b98;
+  --tint: #f8f6ff;
+}
+[data-oh-theme='analytical'] {
+  --accent: #3cc8b6;
+  --deep: #02695d;
+  --soft: #e1f8f5;
+  --edge: #159d8d;
+  --liquid: #77dfcc;
+  --glow: #a7e6dd;
+  --waterInk: #003c32;
+  --sky: #d9f6f5;
+  --haze: #bcf0eb;
+  --land: #86ddd2;
+  --shadow: #49babe;
+  --sun: #c5f198;
+  --tone: #146569;
+  --tint: #f0fdfb;
+}
+[data-oh-theme='biochemistry'] {
+  --accent: #ee94a9;
+  --deep: #93334a;
+  --soft: #ffedf1;
+  --edge: #db6986;
+  --liquid: #ffb3c2;
+  --glow: #f7c5d0;
+  --waterInk: #5b152a;
+  --sky: #ffe5ec;
+  --haze: #ffd3dd;
+  --land: #ffb1c9;
+  --shadow: #ea819f;
+  --sun: #ffd5a1;
+  --tone: #963857;
+  --tint: #fff5f7;
+}
+[data-oh-theme] {
+  --ink: #1c2b3c;
+  --muted: #586779;
+  --line: #e4e9ed;
+  --slate: #25384d;
+  --oh-title: #182e39;
+  --guide: color-mix(in srgb, var(--tone) 53%, var(--sky));
+  --guideEnd: color-mix(in srgb, var(--tone) 76%, var(--sky));
+  --pathway: color-mix(in srgb, white 62%, var(--sky));
+}

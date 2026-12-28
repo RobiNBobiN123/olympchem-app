@@ -33,6 +33,7 @@ interface RealProblemModalProps {
   onToggleSolved: (id: number) => void;
   onOpenChat?: () => void;
   chatUnreadCount?: number;
+  blindMode?: boolean;
   onClose: () => void;
 }
 
@@ -66,6 +67,7 @@ export function RealProblemModal({
   onToggleSolved,
   onOpenChat,
   chatUnreadCount = 0,
+  blindMode = false,
   onClose,
 }: RealProblemModalProps) {
   const [trapsOpen, setTrapsOpen] = useState(false);
@@ -87,6 +89,19 @@ export function RealProblemModal({
     bodyRef.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [problem.id, problem.section]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (lightbox) {
+        setLightbox(null);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightbox, onClose]);
+
   const olyLabel = getOlympiadLabel(problem.olympiadKey);
   const secLabel = getSectionLabel(problem.section);
   const grpLabel = getGroupLabel(problem.inorganicGroup);
@@ -102,6 +117,13 @@ export function RealProblemModal({
     problem.keyConcepts.length > 0 ||
     problem.namedReactions.length > 0;
 
+  const hideEditorial = blindMode && !solutionOpen;
+  const displayTitle = hideEditorial
+    ? problem.problemNum
+      ? `Задача №${problem.problemNum}`
+      : "Задача"
+    : problem.title;
+
   const openLightbox = (images: string[], index: number, title: string) => {
     setZoom(1);
     setLightbox({ images, index, title });
@@ -112,7 +134,7 @@ export function RealProblemModal({
       className="modal-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label={problem.title}
+      aria-label={displayTitle}
       data-testid="real-problem-modal"
     >
       <div className="sirius-topbar real-modal-topbar">
@@ -146,21 +168,22 @@ export function RealProblemModal({
       <div className="modal-body" ref={bodyRef} data-testid="real-modal-body">
         <div className="step-kicker">
           <span>
-            {secLabel}
-            {grpLabel ? ` · ${grpLabel}` : ""} · {tourLabel}
+            {hideEditorial
+              ? tourLabel
+              : `${secLabel}${grpLabel ? ` · ${grpLabel}` : ""} · ${tourLabel}`}
           </span>
           {solved && <span className="step-done-badge">Решено ✓</span>}
         </div>
 
         <h1 className="lesson-h1" style={{ marginBottom: 6 }}>
-          <ChemRichText text={problem.title} />
+          {hideEditorial ? displayTitle : <ChemRichText text={problem.title} />}
         </h1>
 
-        {problem.lessonTitle && problem.lessonTitle !== problem.title && (
+        {!hideEditorial && problem.lessonTitle && problem.lessonTitle !== problem.title && (
           <div className="real-lesson-subtitle">{problem.lessonTitle}</div>
         )}
 
-        {problem.summaryRu && (
+        {!hideEditorial && problem.summaryRu && (
           <div className="real-summary-box">
             <div className="real-summary-kicker">
               <Sparkles size={14} />
@@ -172,7 +195,7 @@ export function RealProblemModal({
           </div>
         )}
 
-        {(problem.keySubstances.length > 0 || problem.namedReactions.length > 0) && (
+        {!hideEditorial && (problem.keySubstances.length > 0 || problem.namedReactions.length > 0) && (
           <div className="real-chip-row">
             {problem.keySubstances.slice(0, 6).map((s, idx) => (
               <span key={`sub-${idx}`} className="real-meta-chip">
@@ -217,13 +240,13 @@ export function RealProblemModal({
                         className="real-media-thumb-btn"
                         data-testid={`real-stmt-img-${idx}`}
                         onClick={() =>
-                          openLightbox(stmtImages, idx, `${problem.title} — условие (PDF)`)
+                          openLightbox(stmtImages, idx, `${displayTitle} — условие (PDF)`)
                         }
                       >
                         <img
                           src={src}
                           loading="lazy"
-                          alt={`${problem.title} — схема ${idx + 1}`}
+                          alt={`${displayTitle} — схема ${idx + 1}`}
                           className="real-media-img"
                         />
                         <span className="real-media-zoom-badge">

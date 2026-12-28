@@ -1,4 +1,5 @@
 import { LogOut, Monitor, Moon, Shield, Sun, User } from "lucide-react";
+import valentMark from "../assets/brand/mark.svg";
 import { formatAccessSummary } from "../access";
 import { AppThemeMode } from "../theme";
 import { AuthSession, KeyAccessConfig } from "../types";
@@ -103,6 +104,16 @@ export function ProgressView({
               </button>
             );
           })}
+        </div>
+      </div>
+
+      <div className="info-block valent-about-card">
+        <img src={valentMark} alt="" aria-hidden="true" className="valent-about-mark" />
+        <div className="valent-about-body">
+          <div className="valent-about-title">Valent</div>
+          <p className="valent-about-sub">
+            Школа олимпиадной химии · ВсОШ, Всесиб и МОШ: теория, задачи и разборы
+          </p>
         </div>
       </div>
     </div>

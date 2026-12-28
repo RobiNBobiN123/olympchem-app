@@ -1,6 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Library, LogOut, RefreshCw, Route, Shield, User, X } from "lucide-react";
-import { resolveSessionAccess } from "./access";
+import valentLogo from "./assets/brand/valent.svg";
+import valentDarkLogo from "./assets/brand/valent-dark.svg";
+import { ALL_GRADES, resolveSessionAccess } from "./access";
+import {
+  filterLessonsByGrade,
+  getAccessLessons,
+  getGradeOptions,
+  sectionIdToOhTheme,
+} from "./pathKit/path";
 import {
   ApiRequestError,
   clearContentCache,
@@ -97,7 +105,10 @@ export function App() {
   const [loadingQuickId, setLoadingQuickId] = useState<string | null>(null);
   const [previewLesson, setPreviewLesson] = useState<Lesson | null>(null);
   const [previewStepIndex, setPreviewStepIndex] = useState<number | undefined>(undefined);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const [pickerMode, setPickerMode] = useState<"course" | "section" | null>(null);
+  const [gradeMenuOpen, setGradeMenuOpen] = useState(false);
+  const [locateSignal, setLocateSignal] = useState(0);
+  const [bankBlindMode, setBankBlindMode] = useState(false);
   const [contentNotice, setContentNotice] = useState<string | null>(null);
   const [bankActivityLabel, setBankActivityLabel] = useState<string | null>(null);
   const [activeStepInfo, setActiveStepInfo] = useState<{
@@ -116,6 +127,9 @@ export function App() {
   const [chatOpen, setChatOpen] = useState(false);
 
   const scrollHostRef = useRef<HTMLElement | null>(null);
+  const courseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const sectionBtnRef = useRef<HTMLButtonElement | null>(null);
+  const lastPickerTriggerRef = useRef<"course" | "section" | null>(null);
 
   const handleLogout = useCallback(() => {
     clearContentCache();
@@ -328,7 +342,9 @@ export function App() {
       }
       return `${prefix}: ${modalLes.title}`;
     }
-    if (activeBankProblem) return `Быстрая задача: ${activeBankProblem.title}`;
+    if (activeBankProblem) {
+      return bankBlindMode ? "Быстрая задача" : `Быстрая задача: ${activeBankProblem.title}`;
+    }
     if (activeTab === "bank") return bankActivityLabel || "Банк задач";
     if (activeTab === "progress") return "Личный кабинет";
     if (activeTab === "admin") return "Админ-панель";
@@ -338,6 +354,7 @@ export function App() {
     activeLesson,
     activeStepInfo,
     activeBankProblem,
+    bankBlindMode,
     activeTab,
     bankActivityLabel,
     activeSection,
@@ -448,14 +465,14 @@ export function App() {
     return {
       id: `bank:${activeBankProblem.id}`,
       index: 1,
-      title: activeBankProblem.title,
-      subtitle: "Задача из банка РЭ",
+      title: bankBlindMode ? "Быстрая задача" : activeBankProblem.title,
+      subtitle: bankBlindMode ? "Банк задач" : "Задача из банка РЭ",
       problemCount: 1,
       frequencyPct: 0,
       avgDifficulty: activeBankProblem.difficulty,
       steps: [activeBankProblem.step],
     };
-  }, [activeBankProblem]);
+  }, [activeBankProblem, bankBlindMode]);
 
   const sectionProgressPct = useMemo(() => {
     if (!activeSection) return 0;
@@ -471,6 +488,56 @@ export function App() {
     }, 0);
     return totalSteps > 0 ? Math.round((doneSteps / totalSteps) * 100) : 0;
   }, [activeSection, state.completedSteps]);
+
+  const isGradeRestricted = userAccess.allowedGrades.length < ALL_GRADES.length;
+
+  const accessLessons = useMemo(() => {
+    if (!activeSection) return [];
+    return getAccessLessons(activeSection.lessons, userAccess.allowedGrades);
+  }, [activeSection, userAccess.allowedGrades]);
+
+  const gradeOptions = useMemo(() => getGradeOptions(accessLessons), [accessLessons]);
+  const hasGradeFilter = gradeOptions.length > 1;
+
+  useEffect(() => {
+    if (gradeFilter !== "all" && !gradeOptions.includes(gradeFilter)) {
+      setGradeFilter("all");
+    }
+  }, [gradeFilter, gradeOptions]);
+
+  const visibleLessons = useMemo(() => {
+    if (!activeTrack) return accessLessons;
+    return filterLessonsByGrade(
+      accessLessons,
+      activeTrack.id,
+      gradeFilter,
+      gradeOptions.length > 0
+    );
+  }, [accessLessons, activeTrack, gradeFilter, gradeOptions.length]);
+
+  const gradeCounts = useMemo<Record<string, number>>(() => {
+    const map: Record<string, number> = { all: accessLessons.length };
+    if (!activeTrack) return map;
+    for (const g of gradeOptions) {
+      map[g] = filterLessonsByGrade(accessLessons, activeTrack.id, g, true).length;
+    }
+    return map;
+  }, [accessLessons, activeTrack, gradeOptions]);
+
+  const openPicker = useCallback((mode: "course" | "section") => {
+    lastPickerTriggerRef.current = mode;
+    setGradeMenuOpen(false);
+    setPickerMode(mode);
+  }, []);
+
+  const closePicker = useCallback(() => {
+    setPickerMode(null);
+    const trigger = lastPickerTriggerRef.current;
+    window.requestAnimationFrame(() => {
+      if (trigger === "course") courseBtnRef.current?.focus({ preventScroll: true });
+      else if (trigger === "section") sectionBtnRef.current?.focus({ preventScroll: true });
+    });
+  }, []);
 
   const handleLoginSuccess = (nextSession: AuthSession) => {
     clearContentCache();
@@ -541,6 +608,7 @@ export function App() {
     if (!targetTrack || targetTrack.sections.length === 0) return;
     const hasCurrentSec = targetTrack.sections.some((s) => s.id === state.activeSectionId);
     setGradeFilter("all");
+    setGradeMenuOpen(false);
     setState((prev) => ({
       ...prev,
       activeTrackId: trackId,
@@ -550,6 +618,7 @@ export function App() {
 
   const handleSelectSection = (sectionId: SectionId) => {
     setGradeFilter("all");
+    setGradeMenuOpen(false);
     setState((prev) => ({ ...prev, activeSectionId: sectionId }));
     setActiveTab("path");
   };
@@ -558,6 +627,7 @@ export function App() {
     const target = direction === 1 ? nextSection : prevSection;
     if (!target) return;
     setGradeFilter("all");
+    setGradeMenuOpen(false);
     setState((prev) => ({ ...prev, activeSectionId: target.id }));
     setActiveTab("path");
   };
@@ -662,8 +732,11 @@ export function App() {
   };
 
   const switchTab = (tab: TabId) => {
+    setGradeMenuOpen(false);
     if (tab !== activeTab) {
       tgHapticImpact("light");
+    } else if (tab === "path") {
+      setLocateSignal((n) => n + 1);
     }
     setActiveTab(tab);
   };
@@ -709,8 +782,11 @@ export function App() {
   }, [isModalOpen, effectiveTheme]);
 
   useEffect(() => {
-    if (sheetOpen) {
-      return syncTelegramBackButton(true, () => setSheetOpen(false));
+    if (pickerMode) {
+      return syncTelegramBackButton(true, closePicker);
+    }
+    if (gradeMenuOpen) {
+      return syncTelegramBackButton(true, () => setGradeMenuOpen(false));
     }
     if (isModalOpen) {
       return syncTelegramBackButton(true, () => {
@@ -720,7 +796,7 @@ export function App() {
       });
     }
     return syncTelegramBackButton(false, () => {});
-  }, [sheetOpen, isModalOpen]);
+  }, [pickerMode, gradeMenuOpen, isModalOpen, closePicker]);
 
   const handleUpdateCurriculum = (next: CurriculumDataset) => {
     setAdminCurriculum(next);
@@ -754,7 +830,7 @@ export function App() {
     return (
       <div className="app-viewport">
         <div className="phone-shell" data-section="inorganic">
-          <AuthGate onSuccess={handleLoginSuccess} />
+          <AuthGate effectiveTheme={effectiveTheme} onSuccess={handleLoginSuccess} />
           <AppUpdateBanner />
         </div>
       </div>
@@ -767,7 +843,14 @@ export function App() {
         <div className="phone-shell" data-section="inorganic">
           <div className="auth-gate">
             <div className="auth-card" style={{ textAlign: "center" }}>
-              <h1 className="auth-title">ОлимпХимия</h1>
+              <div className="auth-brand-wrap is-compact">
+                <img
+                  src={effectiveTheme === "dark" ? valentDarkLogo : valentLogo}
+                  alt="Valent"
+                  className="auth-brand-logo is-wordmark"
+                />
+              </div>
+              <h1 className="sr-only">Valent</h1>
               {catalogError ? (
                 <>
                   <div className="auth-error" style={{ marginTop: 12, marginBottom: 12 }}>
@@ -813,19 +896,34 @@ export function App() {
     ? state.completedSteps[activeLesson.id] ?? []
     : [];
 
+  const isPathTab = activeTab === "path";
+  const isBankTab = activeTab === "bank";
+  const ohTheme = isPathTab ? sectionIdToOhTheme(activeSection.id) : null;
+
   return (
-    <div className="app-viewport">
+    <div className={`app-viewport ${isPathTab ? "is-path-v6" : ""} ${isBankTab ? "is-bank-v1" : ""}`}>
       <div
-        className={`phone-shell ${activeTab === "admin" && isAdmin ? "is-admin-wide" : ""}`}
+        className={`phone-shell ${activeTab === "admin" && isAdmin ? "is-admin-wide" : ""} ${
+          isPathTab ? "is-path-v6" : ""
+        } ${isBankTab ? "is-bank-v1" : ""} ${isPathTab && gradeMenuOpen ? "is-grade-open" : ""}`}
         data-section={activeSection.id}
+        data-oh-theme={ohTheme ?? undefined}
       >
-        {activeTab === "path" && nextSection && (
+        {isPathTab && (
           <SectionHeader
-            headerTitle={activeSection.headerTitle}
-            nextSectionName={nextSection.shortName}
+            activeTrack={activeTrack}
+            activeSection={activeSection}
             progressPct={sectionProgressPct}
-            onOpenPicker={() => setSheetOpen(true)}
-            onNextSection={() => handleStepSection(1)}
+            pickerMode={pickerMode}
+            onOpenPicker={openPicker}
+            courseBtnRef={courseBtnRef}
+            sectionBtnRef={sectionBtnRef}
+            gradeOptions={gradeOptions}
+            gradeFilter={gradeFilter}
+            gradeCounts={gradeCounts}
+            gradeMenuOpen={gradeMenuOpen}
+            onGradeMenuOpenChange={setGradeMenuOpen}
+            onChangeGradeFilter={setGradeFilter}
           />
         )}
 
@@ -843,20 +941,23 @@ export function App() {
           </div>
         )}
 
-        <main className="main-scroll" ref={scrollHostRef}>
-          {activeTab === "path" && (
+        <main className={`main-scroll ${isPathTab ? "is-path-canvas" : ""}`} ref={scrollHostRef}>
+          {isPathTab && (
             <WindingPath
               trackId={activeTrack.id}
               sectionId={activeSection.id}
-              lessons={activeSection.lessons}
+              lessons={visibleLessons}
               completedSteps={state.completedSteps}
               gradeFilter={gradeFilter}
+              hasGradeFilter={hasGradeFilter}
+              isGradeRestricted={isGradeRestricted}
               allowedGrades={userAccess.allowedGrades}
-              onChangeGradeFilter={setGradeFilter}
               onSelectLesson={(lesson) => void handleOpenLesson(lesson)}
               onSwipeNext={() => handleStepSection(1)}
               onSwipePrev={() => handleStepSection(-1)}
-              scrollHostRef={scrollHostRef}
+              onScrollStart={() => setGradeMenuOpen(false)}
+              locateSignal={locateSignal}
+              loadingLessonId={loadingLessonId}
             />
           )}
 
@@ -876,6 +977,9 @@ export function App() {
                 totalRealFallback={catalog.realProblemsCount || catalog.totalValidProblems || 773}
                 loadingQuickId={loadingQuickId}
                 access={userAccess}
+                effectiveTheme={effectiveTheme}
+                blindMode={bankBlindMode}
+                onChangeBlindMode={setBankBlindMode}
                 onOpenProblem={(pb) => void handleOpenBankProblem(pb)}
                 onToggleRealSolved={handleToggleRealSolved}
                 onActivityChange={setBankActivityLabel}
@@ -1049,8 +1153,9 @@ export function App() {
           </Suspense>
         )}
 
-        {sheetOpen && (
+        {pickerMode && (
           <TrackSheet
+            mode={pickerMode}
             tracks={catalog.tracks}
             activeTrack={activeTrack}
             activeSectionId={activeSection.id}
@@ -1058,7 +1163,7 @@ export function App() {
             allowedTrackIds={userAccess.allowedTracks}
             onSelectTrack={handleSelectTrack}
             onSelectSection={handleSelectSection}
-            onClose={() => setSheetOpen(false)}
+            onClose={closePicker}
           />
         )}
 

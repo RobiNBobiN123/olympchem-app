@@ -39,7 +39,7 @@ export function applyThemeMode(mode: AppThemeMode): "light" | "dark" {
     root.style.colorScheme = effective;
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) {
-      meta.content = effective === "dark" ? "#0F172A" : "#FFFFFF";
+      meta.content = effective === "dark" ? "#0F172A" : "#F0FAFF";
     }
   }
   return effective;

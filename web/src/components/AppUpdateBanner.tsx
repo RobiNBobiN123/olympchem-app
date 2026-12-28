@@ -180,7 +180,7 @@ export function AppUpdateBanner() {
 
         {phase === "permission_required" && (
           <div className="apk-update-hint">
-            В открывшихся настройках Android включите разрешение на установку для «ОлимпХимия»,
+            В открывшихся настройках Android включите разрешение на установку для «Valent»,
             вернитесь назад и нажмите «Установить обновление» — файл уже скачан.
           </div>
         )}

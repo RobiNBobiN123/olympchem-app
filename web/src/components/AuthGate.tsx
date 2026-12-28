@@ -1,14 +1,17 @@
 import { FormEvent, useState } from "react";
-import { FlaskConical, KeyRound, ShieldCheck } from "lucide-react";
+import { KeyRound, ShieldCheck } from "lucide-react";
+import valentSchoolLogo from "../assets/brand/valent-school.svg";
+import valentSchoolDarkLogo from "../assets/brand/valent-school-dark.svg";
 import { loginWithKey } from "../api";
 import { getTelegramDisplayName, getTelegramPlatform, isTelegramMiniApp } from "../telegram";
 import { AuthSession } from "../types";
 
 interface AuthGateProps {
+  effectiveTheme?: "light" | "dark";
   onSuccess: (session: AuthSession) => void;
 }
 
-export function AuthGate({ onSuccess }: AuthGateProps) {
+export function AuthGate({ effectiveTheme = "light", onSuccess }: AuthGateProps) {
   const inTelegram = isTelegramMiniApp();
   const tgPlatform = inTelegram ? getTelegramPlatform() : null;
   const tgPlatformLabel =
@@ -54,13 +57,16 @@ export function AuthGate({ onSuccess }: AuthGateProps) {
   return (
     <div className="auth-gate">
       <div className="auth-card">
-        <div className="auth-logo-wrap" aria-hidden="true">
-          <FlaskConical size={34} strokeWidth={2.4} />
+        <div className="auth-brand-wrap">
+          <img
+            src={effectiveTheme === "dark" ? valentSchoolDarkLogo : valentSchoolLogo}
+            alt="Valent — Школа олимпиадной химии"
+            className="auth-brand-logo"
+          />
         </div>
-
-        <h1 className="auth-title">ОлимпХимия</h1>
+        <h1 className="sr-only">Valent — Школа олимпиадной химии</h1>
         <p className="auth-subtitle">
-          Вход на платформу ВсОШ · Всесиб · МОШ осуществляется по персональному ключу доступа
+          Вход по персональному ключу доступа · ВсОШ, Всесиб и МОШ
         </p>
 
         <form className="auth-form" onSubmit={handleSubmit}>

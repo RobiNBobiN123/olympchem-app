@@ -446,6 +446,30 @@ button:focus-visible {
   justify-content: center;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.phone-shell:not(.is-path-v6):not(.is-bank-v1) .nav-item.is-active {
+  background: #E6F6FF;
+  border-color: var(--valent-blue);
+  color: var(--valent-deep);
+}
+
+html[data-theme="dark"] .phone-shell:not(.is-path-v6):not(.is-bank-v1) .nav-item.is-active {
+  background: #0D2740;
+  border-color: #38BDF8;
+  color: #7DD3FC;
+}
+
 .nav-item.is-active {
   background: var(--sec-soft);
   border-color: var(--sec-accent);
@@ -1636,7 +1660,7 @@ button:focus-visible {
   align-items: center;
   justify-content: center;
   padding: calc(20px + var(--app-safe-top)) 18px calc(20px + var(--app-safe-bottom));
-  background: radial-gradient(circle at top, #EEFCE3 0%, #FFFFFF 55%);
+  background: radial-gradient(circle at top, #DFF3FF 0%, #F0FAFF 45%, #FFFFFF 100%);
   overflow-y: auto;
 }
 
@@ -1646,8 +1670,39 @@ button:focus-visible {
   border: 2px solid var(--border-strong);
   border-radius: 24px;
   padding: 24px 18px;
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 12px 30px rgba(9, 20, 48, 0.08);
   text-align: center;
+}
+
+.auth-brand-wrap {
+  margin: 12px 0 18px;
+  display: flex;
+  justify-content: center;
+}
+
+.auth-brand-wrap.is-compact {
+  margin: 8px 0 14px;
+}
+
+.auth-brand-logo {
+  display: block;
+  width: min(268px, 88%);
+  height: auto;
+  margin: 0 auto;
+}
+
+.auth-brand-logo.is-wordmark {
+  width: min(168px, 68%);
+  height: auto;
+}
+
+.auth-gate .btn-3d:not(.is-secondary) {
+  background: var(--valent-action);
+  box-shadow: 0 5px 0 var(--valent-deep);
+}
+
+.auth-gate .btn-3d:not(.is-secondary):active:not(:disabled) {
+  box-shadow: 0 1px 0 var(--valent-deep);
 }
 
 .auth-logo-wrap {
@@ -1731,7 +1786,8 @@ button:focus-visible {
 
 .auth-input:focus {
   outline: none;
-  border-color: var(--sec-accent);
+  border-color: var(--valent-blue);
+  box-shadow: 0 0 0 3px rgba(16, 148, 225, 0.16);
 }
 
 .auth-error {
@@ -6035,9 +6091,62 @@ html.is-tg-mini-app .phone-shell {
 }
 
 .theme-option-btn.is-active {
-  border-color: var(--sec-accent);
-  background: var(--sec-soft);
-  color: var(--sec-ink);
+  border-color: var(--valent-blue);
+  background: var(--valent-ice);
+  color: var(--valent-deep);
+}
+
+html[data-theme="dark"] .theme-option-btn.is-active {
+  border-color: #38BDF8;
+  background: #0D2740;
+  color: #7DD3FC;
+}
+
+.valent-about-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: #F0FAFF;
+  border-color: #C7E7FA;
+}
+
+.valent-about-mark {
+  width: 44px;
+  height: auto;
+  flex-shrink: 0;
+  display: block;
+}
+
+.valent-about-body {
+  min-width: 0;
+}
+
+.valent-about-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 900;
+  color: #091430;
+  line-height: 1.2;
+}
+
+.valent-about-sub {
+  margin: 3px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #465D73;
+}
+
+html[data-theme="dark"] .valent-about-card {
+  background: #0D1F35;
+  border-color: #1E3A5F;
+}
+
+html[data-theme="dark"] .valent-about-title {
+  color: #F1F5F9;
+}
+
+html[data-theme="dark"] .valent-about-sub {
+  color: #94A3B8;
 }
 
 .theme-swatch {
@@ -6125,7 +6234,7 @@ html[data-theme="dark"] .content-loading-pill {
 }
 
 html[data-theme="dark"] .auth-gate {
-  background: radial-gradient(circle at top, #132A22 0%, #070D19 60%);
+  background: radial-gradient(circle at top, #0E2744 0%, #091430 48%, #070D19 100%);
 }
 
 html[data-theme="dark"] .progress-track,

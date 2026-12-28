@@ -4,6 +4,10 @@ import { Capacitor } from "@capacitor/core";
 import "katex/dist/katex.min.css";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./pathKit/themes.css";
+import "./pathKit/scene.css";
+import "./styles/path-v6.css";
+import "./styles/bank-lab.css";
 import { App } from "./App";
 import { applyThemeMode, loadThemeMode } from "./theme";
 
