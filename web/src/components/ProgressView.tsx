@@ -1,8 +1,10 @@
 import { LogOut, Monitor, Moon, Shield, Sun, User } from "lucide-react";
 import valentMark from "../assets/brand/mark.svg";
 import { formatAccessSummary } from "../access";
+import { CabinetView } from "../control/CabinetView";
+import { getControlFlags } from "../control/flags";
 import { AppThemeMode } from "../theme";
-import { AuthSession, KeyAccessConfig } from "../types";
+import { AuthSession, ControlReviewItem, KeyAccessConfig } from "../types";
 
 interface ProgressViewProps {
   session: AuthSession;
@@ -10,6 +12,12 @@ interface ProgressViewProps {
   themeMode: AppThemeMode;
   onChangeTheme: (mode: AppThemeMode) => void;
   onLogout: () => void;
+  onOpenAdmin?: () => void;
+  onProfileDisplayName?: (name: string) => void;
+  onOpenReviewTarget?: (item: ControlReviewItem) => void;
+  onOpenManualReal?: (id: number) => void;
+  initialTab?: "profile" | "analytics" | "collection";
+  onReturnTabConsumed?: () => void;
 }
 
 const THEME_OPTIONS: Array<{
@@ -28,7 +36,34 @@ export function ProgressView({
   themeMode,
   onChangeTheme,
   onLogout,
+  onOpenAdmin,
+  onProfileDisplayName,
+  onOpenReviewTarget,
+  onOpenManualReal,
+  initialTab,
+  onReturnTabConsumed,
 }: ProgressViewProps) {
+  const flags = getControlFlags();
+  if (flags.cabinetV2) {
+    return (
+      <CabinetView
+        session={session}
+        access={access}
+        themeMode={themeMode}
+        calendarEnabled={flags.calendarV2}
+        analyticsEnabled={flags.analyticsV2}
+        onChangeTheme={onChangeTheme}
+        onLogout={onLogout}
+        onOpenAdmin={onOpenAdmin}
+        onProfileDisplayName={onProfileDisplayName}
+        onOpenReviewTarget={onOpenReviewTarget}
+        onOpenManualReal={onOpenManualReal}
+        initialTab={initialTab}
+        onReturnTabConsumed={onReturnTabConsumed}
+      />
+    );
+  }
+
   const roleLabel =
     session.role === "root_admin"
       ? "Первоадмин"

@@ -28,6 +28,13 @@ import { ProgressView } from "./components/ProgressView";
 import { SectionHeader } from "./components/SectionHeader";
 import { TrackSheet } from "./components/TrackSheet";
 import { WindingPath } from "./components/WindingPath";
+import {
+  clearControlCaches,
+  sendControlFactFireAndForget,
+  sendControlSessionHeartbeat,
+} from "./control/api";
+import { getControlFlags } from "./control/flags";
+import { TaskUiProvider, useTaskUi } from "./taskUi/TaskUiContext";
 
 const AdminPanel = lazy(() =>
   import("./components/AdminPanel").then((m) => ({ default: m.AdminPanel }))
@@ -68,6 +75,7 @@ import {
   BankProblem,
   CatalogDataset,
   ChatContextMeta,
+  ControlReviewItem,
   CurriculumDataset,
   GradeLevel,
   KeyProgressSummary,
@@ -77,6 +85,90 @@ import {
   TabId,
   UserProgressState,
 } from "./types";
+
+function LegacyChatOrSkip({
+  canUseChat,
+  isModalOpen,
+  isRealProblemOpen,
+  session,
+  currentActivity,
+  chatContextMeta,
+  unreadUserChats,
+  chatOpen,
+  setChatOpen,
+  setUnreadUserChats,
+  pickerMode,
+  gradeMenuOpen,
+  closePicker,
+  setGradeMenuOpen,
+  closeModals,
+}: {
+  canUseChat: boolean;
+  isModalOpen: boolean;
+  isRealProblemOpen: boolean;
+  session: AuthSession;
+  currentActivity: string;
+  chatContextMeta?: ChatContextMeta;
+  unreadUserChats: number;
+  chatOpen: boolean;
+  setChatOpen: (next: boolean) => void;
+  setUnreadUserChats: (next: number) => void;
+  pickerMode: "course" | "section" | null;
+  gradeMenuOpen: boolean;
+  closePicker: () => void;
+  setGradeMenuOpen: (next: boolean) => void;
+  closeModals: () => void;
+}) {
+  const { taskUiV4, hasEscapeLayer, triggerTopEscape } = useTaskUi();
+
+  useEffect(() => {
+    if (pickerMode) {
+      return syncTelegramBackButton(true, closePicker);
+    }
+    if (gradeMenuOpen) {
+      return syncTelegramBackButton(true, () => setGradeMenuOpen(false));
+    }
+    if (taskUiV4 && hasEscapeLayer) {
+      return syncTelegramBackButton(true, () => {
+        triggerTopEscape();
+      });
+    }
+    if (isModalOpen) {
+      return syncTelegramBackButton(true, closeModals);
+    }
+    return syncTelegramBackButton(false, () => {});
+  }, [
+    pickerMode,
+    gradeMenuOpen,
+    taskUiV4,
+    hasEscapeLayer,
+    triggerTopEscape,
+    isModalOpen,
+    closePicker,
+    setGradeMenuOpen,
+    closeModals,
+  ]);
+
+  if (!canUseChat) return null;
+  // In v4 mode, both LessonModal and RealProblemModal embed SupportChatWidget inside TaskToolsPane.
+  if (taskUiV4 && (isModalOpen || isRealProblemOpen)) return null;
+
+  return (
+    <Suspense fallback={null}>
+      <SupportChatWidget
+        session={session}
+        contextLabel={currentActivity}
+        contextMeta={chatContextMeta}
+        unreadCount={unreadUserChats}
+        insideModal={isModalOpen}
+        open={chatOpen}
+        hideFab={true}
+        onOpenChange={setChatOpen}
+        onUnreadChange={setUnreadUserChats}
+      />
+    </Suspense>
+  );
+}
 
 export function App() {
   const [session, setSession] = useState<AuthSession | null>(() => loadSession());
@@ -105,6 +197,9 @@ export function App() {
   const [loadingQuickId, setLoadingQuickId] = useState<string | null>(null);
   const [previewLesson, setPreviewLesson] = useState<Lesson | null>(null);
   const [previewStepIndex, setPreviewStepIndex] = useState<number | undefined>(undefined);
+  const [cleanRetryTarget, setCleanRetryTarget] = useState<{ stepIndex: number; returnToTab: "analytics" } | null>(null);
+  const [cabinetInitialTab, setCabinetInitialTab] = useState<"profile" | "analytics" | "collection">("profile");
+  const controlFlags = getControlFlags();
   const [pickerMode, setPickerMode] = useState<"course" | "section" | null>(null);
   const [gradeMenuOpen, setGradeMenuOpen] = useState(false);
   const [locateSignal, setLocateSignal] = useState(0);
@@ -134,6 +229,7 @@ export function App() {
   const handleLogout = useCallback(() => {
     clearContentCache();
     clearRealCatalogCache();
+    clearControlCaches();
     saveSession(null);
     setSession(null);
     setCatalog(null);
@@ -460,6 +556,53 @@ export function App() {
     return () => window.clearInterval(interval);
   }, [session?.code, runHeartbeat]);
 
+  // Foreground active-time tracking (90s idle cap, pauses when tab hidden)
+  useEffect(() => {
+    if (!session || !controlFlags.analyticsV2) return;
+    const tabId = `tab-${Math.random().toString(36).slice(2, 8)}`;
+    let lastInteractionMs = Date.now();
+    let intervalStartMs = Date.now();
+    const markInteraction = () => {
+      const now = Date.now();
+      if (now - lastInteractionMs > 90_000) {
+        intervalStartMs = now;
+      }
+      lastInteractionMs = now;
+    };
+    const flush = (forceIdle = false) => {
+      const now = Date.now();
+      const visible = document.visibilityState === "visible";
+      const idle = forceIdle || now - lastInteractionMs > 90_000;
+      const endMs = Math.min(now, lastInteractionMs + 90_000);
+      const sendActive = !idle && visible && endMs > intervalStartMs + 1000;
+      sendControlSessionHeartbeat(session.code, {
+        active: sendActive,
+        visible,
+        tabId,
+        ...(sendActive ? { intervalStartMs, intervalEndMs: endMs } : {}),
+      });
+      intervalStartMs = now;
+    };
+    const onVis = () => {
+      if (document.visibilityState === "hidden") flush(true);
+      else {
+        markInteraction();
+        flush(false);
+      }
+    };
+    const events = ["pointerdown", "keydown", "scroll"];
+    for (const ev of events) window.addEventListener(ev, markInteraction, { passive: true });
+    document.addEventListener("visibilitychange", onVis);
+    flush(false);
+    const id = window.setInterval(() => flush(false), 30_000);
+    return () => {
+      window.clearInterval(id);
+      for (const ev of events) window.removeEventListener(ev, markInteraction);
+      document.removeEventListener("visibilitychange", onVis);
+      flush(true);
+    };
+  }, [session?.code, controlFlags.analyticsV2]);
+
   const bankAsLesson = useMemo<Lesson | null>(() => {
     if (!activeBankProblem || !activeBankProblem.step) return null;
     return {
@@ -542,6 +685,7 @@ export function App() {
   const handleLoginSuccess = (nextSession: AuthSession) => {
     clearContentCache();
     clearRealCatalogCache();
+    clearControlCaches();
     setCatalog(null);
     setAdminCurriculum(null);
     setActiveLesson(null);
@@ -720,6 +864,15 @@ export function App() {
         : [...existing, problemId],
     };
     setState(nextState);
+    if (session && controlFlags.analyticsV2) {
+      sendControlFactFireAndForget(session.code, {
+        eventId: `mark-${problemId}-${has ? "off" : "on"}-${Date.now().toString(36)}`,
+        kind: "mark",
+        source: "real",
+        item: `real:${problemId}`,
+        on: !has,
+      });
+    }
     if (!has && session) {
       const snap = buildProgressSnapshot(nextState);
       reportActivityEvent(session.code, {
@@ -730,6 +883,36 @@ export function App() {
       });
     }
   };
+
+  const handleOpenReviewTarget = useCallback(
+    async (item: ControlReviewItem) => {
+      if (!session) return;
+      if (item.source === "quick") {
+        const pb = (catalog?.problemBank ?? []).find((p) => p.id === item.item);
+        if (!pb) return;
+        setCleanRetryTarget({ stepIndex: 0, returnToTab: "analytics" });
+        await handleOpenBankProblem(pb);
+        return;
+      }
+      if (item.source === "course" && item.lessonId) {
+        try {
+          const full = await fetchLessonById(session.code, item.lessonId, catalog?.version);
+          setCleanRetryTarget({ stepIndex: item.stepIndex ?? 0, returnToTab: "analytics" });
+          setActiveLesson(full);
+        } catch {
+          setContentNotice("Не удалось открыть модуль для повторения");
+        }
+      }
+    },
+    [session, catalog]
+  );
+
+  const handleOpenManualReal = useCallback(
+    () => {
+      setActiveTab("bank");
+    },
+    []
+  );
 
   const switchTab = (tab: TabId) => {
     setGradeMenuOpen(false);
@@ -781,22 +964,11 @@ export function App() {
     setTelegramClosingConfirmation(isModalOpen);
   }, [isModalOpen, effectiveTheme]);
 
-  useEffect(() => {
-    if (pickerMode) {
-      return syncTelegramBackButton(true, closePicker);
-    }
-    if (gradeMenuOpen) {
-      return syncTelegramBackButton(true, () => setGradeMenuOpen(false));
-    }
-    if (isModalOpen) {
-      return syncTelegramBackButton(true, () => {
-        setPreviewLesson(null);
-        setActiveBankProblem(null);
-        setActiveLesson(null);
-      });
-    }
-    return syncTelegramBackButton(false, () => {});
-  }, [pickerMode, gradeMenuOpen, isModalOpen, closePicker]);
+  const closeModals = useCallback(() => {
+    setPreviewLesson(null);
+    setActiveBankProblem(null);
+    setActiveLesson(null);
+  }, []);
 
   const handleUpdateCurriculum = (next: CurriculumDataset) => {
     setAdminCurriculum(next);
@@ -898,14 +1070,36 @@ export function App() {
 
   const isPathTab = activeTab === "path";
   const isBankTab = activeTab === "bank";
+  const isControlBg =
+    (activeTab === "progress" && controlFlags.cabinetV2) ||
+    (activeTab === "admin" && isAdmin && controlFlags.adminV2);
+  const hideStudentNav = activeTab === "admin" && isAdmin && controlFlags.adminV2;
   const ohTheme = isPathTab ? sectionIdToOhTheme(activeSection.id) : null;
 
   return (
+    <TaskUiProvider
+      session={session}
+      effectiveTheme={effectiveTheme}
+      themeMode={themeMode}
+      onChangeTheme={handleChangeTheme}
+      chatOpen={chatOpen}
+      setChatOpen={setChatOpen}
+      unreadUserChats={unreadUserChats}
+      setUnreadUserChats={setUnreadUserChats}
+      currentActivity={currentActivity}
+      chatContextMeta={chatContextMeta}
+    >
     <div className={`app-viewport ${isPathTab ? "is-path-v6" : ""} ${isBankTab ? "is-bank-v1" : ""}`}>
       <div
-        className={`phone-shell ${activeTab === "admin" && isAdmin ? "is-admin-wide" : ""} ${
+        className={`phone-shell ${
+          (activeTab === "admin" && isAdmin) || (activeTab === "progress" && controlFlags.cabinetV2)
+            ? "is-admin-wide"
+            : ""
+        } ${
           isPathTab ? "is-path-v6" : ""
-        } ${isBankTab ? "is-bank-v1" : ""} ${isPathTab && gradeMenuOpen ? "is-grade-open" : ""}`}
+        } ${isBankTab ? "is-bank-v1" : ""} ${isControlBg ? "is-control-bg" : ""} ${
+          isPathTab && gradeMenuOpen ? "is-grade-open" : ""
+        }`}
         data-section={activeSection.id}
         data-oh-theme={ohTheme ?? undefined}
       >
@@ -997,6 +1191,16 @@ export function App() {
               themeMode={themeMode}
               onChangeTheme={handleChangeTheme}
               onLogout={handleLogout}
+              onOpenAdmin={isAdmin ? () => switchTab("admin") : undefined}
+              onProfileDisplayName={(nextName) => {
+                const updated = { ...session, displayName: nextName };
+                saveSession(updated);
+                setSession(updated);
+              }}
+              onOpenReviewTarget={(item) => void handleOpenReviewTarget(item)}
+              onOpenManualReal={handleOpenManualReal}
+              initialTab={cabinetInitialTab}
+              onReturnTabConsumed={() => setCabinetInitialTab("profile")}
             />
           )}
 
@@ -1025,6 +1229,7 @@ export function App() {
                     setPreviewLesson(les);
                     setPreviewStepIndex(stepIndex);
                   }}
+                  onReturnToApp={() => switchTab("progress")}
                 />
               </Suspense>
             ) : (
@@ -1052,6 +1257,7 @@ export function App() {
           )}
         </main>
 
+        {!hideStudentNav && (
         <nav className="bottom-nav" aria-label="Основная навигация">
           <button
             type="button"
@@ -1100,6 +1306,7 @@ export function App() {
             </button>
           )}
         </nav>
+        )}
 
         {loadingLessonId && !modalLesson && (
           <div className="content-loading-overlay" role="status">
@@ -1118,36 +1325,84 @@ export function App() {
             <LessonModal
               lesson={modalLesson}
               initialCompletedSteps={modalCompletedSteps}
-              initialStepIndex={previewLesson ? previewStepIndex : undefined}
+              initialStepIndex={previewLesson ? previewStepIndex : cleanRetryTarget?.stepIndex}
               previewMode={Boolean(previewLesson)}
+              cleanRetryMode={Boolean(cleanRetryTarget && !previewLesson)}
               allowReveal={Boolean(activeBankProblem && !activeLesson && !previewLesson)}
               onCompleteStep={handleCompleteStep}
               onCompleteAllSteps={handleCompleteAllSteps}
               onStepChange={setActiveStepInfo}
               onExerciseEvent={(ev) => {
                 if (!session || previewLesson) return;
-                const snap = buildProgressSnapshot(state);
                 const isBank = Boolean(activeBankProblem && !activeLesson);
-                reportActivityEvent(session.code, {
-                  type: ev.type,
-                  lessonId: isBank ? undefined : activeLesson?.id,
-                  problemId: isBank ? activeBankProblem?.id : undefined,
-                  stepIndex: ev.stepIndex,
-                  title: isBank ? activeBankProblem?.title : activeLesson?.title,
-                  detail: isBank
-                    ? ev.detail || "Быстрая задача"
-                    : `Шаг ${ev.stepIndex + 1}${ev.stepTitle ? `: ${ev.stepTitle}` : ""}${ev.detail ? ` (${ev.detail})` : ""}`,
-                  displayName: session.displayName,
-                  ...snap,
-                });
+                const lesId = isBank ? undefined : activeLesson?.id;
+                const pbId = isBank ? activeBankProblem?.id : undefined;
+
+                // Structured Valent-Control fact (never blocks learning UI)
+                if (controlFlags.analyticsV2) {
+                  const secMatch = lesId
+                    ? lesId.split(":")[1] || ""
+                    : activeBankProblem?.section || "";
+                  const trMatch = lesId
+                    ? lesId.split(":")[0] || ""
+                    : activeBankProblem?.trackId || "";
+                  const itemKey = isBank
+                    ? pbId || ""
+                    : `${lesId || ""}:${ev.stepIndex}`;
+                  const kind =
+                    ev.type === "answer_correct" || ev.type === "answer_wrong"
+                      ? "answer"
+                      : ev.type === "hint_used"
+                      ? "hint"
+                      : ev.type === "answer_revealed"
+                      ? "reveal"
+                      : "theory";
+                  sendControlFactFireAndForget(session.code, {
+                    eventId: ev.attemptId || `${kind}-${itemKey}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+                    kind,
+                    source: isBank ? "quick" : "course",
+                    item: itemKey,
+                    section: secMatch,
+                    trackId: trMatch,
+                    lessonId: lesId,
+                    stepIndex: ev.stepIndex,
+                    title: isBank ? activeBankProblem?.title : activeLesson?.title,
+                    run: ev.runId,
+                    attempt: ev.attemptId,
+                    ...(kind === "answer" ? { ok: Boolean(ev.isCorrect ?? ev.type === "answer_correct") } : {}),
+                  });
+                }
+
+                // Legacy activity feed events preserved verbatim
+                if (ev.type === "answer_wrong" || ev.type === "answer_revealed" || ev.type === "hint_used") {
+                  const snap = buildProgressSnapshot(state);
+                  reportActivityEvent(session.code, {
+                    type: ev.type,
+                    lessonId: lesId,
+                    problemId: pbId,
+                    stepIndex: ev.stepIndex,
+                    title: isBank ? activeBankProblem?.title : activeLesson?.title,
+                    detail: isBank
+                      ? ev.detail || "Быстрая задача"
+                      : `Шаг ${ev.stepIndex + 1}${ev.stepTitle ? `: ${ev.stepTitle}` : ""}${ev.detail ? ` (${ev.detail})` : ""}`,
+                    displayName: session.displayName,
+                    ...snap,
+                  });
+                }
               }}
               onOpenChat={() => setChatOpen(true)}
               chatUnreadCount={unreadUserChats}
               onClose={() => {
+                const returnToAnalytics = Boolean(cleanRetryTarget?.returnToTab === "analytics");
                 setPreviewLesson(null);
                 setPreviewStepIndex(undefined);
                 setActiveBankProblem(null);
                 setActiveLesson(null);
+                setCleanRetryTarget(null);
+                if (returnToAnalytics) {
+                  setCabinetInitialTab("analytics");
+                  setActiveTab("progress");
+                }
               }}
             />
           </Suspense>
@@ -1167,24 +1422,27 @@ export function App() {
           />
         )}
 
-        {canUseChat && (
-          <Suspense fallback={null}>
-            <SupportChatWidget
-              session={session}
-              contextLabel={currentActivity}
-              contextMeta={chatContextMeta}
-              unreadCount={unreadUserChats}
-              insideModal={isModalOpen}
-              open={chatOpen}
-              hideFab={true}
-              onOpenChange={setChatOpen}
-              onUnreadChange={setUnreadUserChats}
-            />
-          </Suspense>
-        )}
+        <LegacyChatOrSkip
+          canUseChat={canUseChat}
+          isModalOpen={isModalOpen}
+          isRealProblemOpen={isRealProblemOpen}
+          session={session}
+          currentActivity={currentActivity}
+          chatContextMeta={chatContextMeta}
+          unreadUserChats={unreadUserChats}
+          chatOpen={chatOpen}
+          setChatOpen={setChatOpen}
+          setUnreadUserChats={setUnreadUserChats}
+          pickerMode={pickerMode}
+          gradeMenuOpen={gradeMenuOpen}
+          closePicker={closePicker}
+          setGradeMenuOpen={setGradeMenuOpen}
+          closeModals={closeModals}
+        />
 
         <AppUpdateBanner />
       </div>
     </div>
+    </TaskUiProvider>
   );
 }

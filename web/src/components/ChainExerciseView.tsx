@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
-import { ArrowDown, Check, ChevronDown, ChevronUp, Sparkles, X } from "lucide-react";
+import { ArrowDown, Check, ChevronDown, ChevronUp, Maximize2, Sparkles, X } from "lucide-react";
+import { useTaskUi } from "../taskUi/TaskUiContext";
 import { ChainSpec } from "../types";
 import { ChemRichText } from "./ChemRichText";
 import { MoleculeSvg } from "./MoleculeSvg";
@@ -127,6 +128,7 @@ export function ChainExerciseView({
   values,
   onChange,
 }: ChainExerciseViewProps) {
+  const { taskUiV4, openMoleculeZoom } = useTaskUi();
   const [openSlotId, setOpenSlotId] = useState<string | null>(null);
   const isLocked = locked ?? checked;
   const evalRes = checked ? evaluateChain(chain, checkedValues ?? values) : null;
@@ -213,7 +215,7 @@ export function ChainExerciseView({
                     {chosenOpt ? (
                       <div className="chain-slot-chosen">
                         {chosenOpt.smiles && (
-                          <MoleculeSvg smiles={chosenOpt.smiles} width={144} height={92} compact />
+                          <MoleculeSvg smiles={chosenOpt.smiles} width={144} height={92} compact disableZoom />
                         )}
                         <span className="chain-opt-label">
                           <ChemRichText text={chosenOpt.label} />
@@ -230,25 +232,43 @@ export function ChainExerciseView({
 
                   {isOpen && !isLocked && node.options && (
                     <div className="chain-picker-grid" data-testid={`chain-picker-${node.id}`}>
-                      {node.options.map((opt, oIdx) => (
-                        <button
-                          key={oIdx}
-                          type="button"
-                          className={`chain-opt-card ${chosenIdx === oIdx ? "is-selected" : ""}`}
-                          data-testid={`chain-opt-${node.id}-${oIdx}`}
-                          onClick={() => {
-                            setSlotVal(node.id, oIdx);
-                            setOpenSlotId(null);
-                          }}
-                        >
-                          {opt.smiles && (
-                            <MoleculeSvg smiles={opt.smiles} width={132} height={86} compact />
-                          )}
-                          <span className="chain-opt-label">
-                            <ChemRichText text={opt.label} />
-                          </span>
-                        </button>
-                      ))}
+                      {node.options.map((opt, oIdx) => {
+                        const cardBtn = (
+                          <button
+                            key={oIdx}
+                            type="button"
+                            className={`chain-opt-card ${chosenIdx === oIdx ? "is-selected" : ""}`}
+                            data-testid={`chain-opt-${node.id}-${oIdx}`}
+                            onClick={() => {
+                              setSlotVal(node.id, oIdx);
+                              setOpenSlotId(null);
+                            }}
+                          >
+                            {opt.smiles && (
+                              <MoleculeSvg smiles={opt.smiles} width={132} height={86} compact disableZoom />
+                            )}
+                            <span className="chain-opt-label">
+                              <ChemRichText text={opt.label} />
+                            </span>
+                          </button>
+                        );
+                        if (taskUiV4 && opt.smiles) {
+                          return (
+                            <div key={oIdx} className="vt-smile-opt-wrap">
+                              {cardBtn}
+                              <button
+                                type="button"
+                                className="vt-mol-zoom-btn"
+                                aria-label={`Увеличить вариант ${oIdx + 1} для ${node.label}`}
+                                onClick={() => openMoleculeZoom({ smiles: opt.smiles!, name: opt.label })}
+                              >
+                                <Maximize2 size={13} />
+                              </button>
+                            </div>
+                          );
+                        }
+                        return cardBtn;
+                      })}
                     </div>
                   )}
 

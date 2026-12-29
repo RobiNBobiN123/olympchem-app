@@ -48,6 +48,7 @@ import {
   RealSortId,
 } from "../bankKit/catalogLogic";
 import { LabMode, MountedLab, mountLab } from "../bankKit/lab";
+import { hasOlympiadEmblem, OlympiadEmblem } from "../bankKit/OlympiadEmblem";
 import { projectQuickCard, projectRealCard } from "../bankKit/spoilers";
 import {
   BankProblem,
@@ -856,10 +857,12 @@ export function ProblemBank({
                         >
                           <span className="ohb-source">
                             <span
-                              className={`ohb-source-icon is-${rp.olympiadKey}`}
+                              className={`ohb-source-icon is-${rp.olympiadKey}${
+                                hasOlympiadEmblem(rp.olympiadKey) ? " is-emblem" : ""
+                              }`}
                               aria-hidden="true"
                             >
-                              <Trophy size={13} strokeWidth={2.2} />
+                              <OlympiadEmblem olympiadKey={rp.olympiadKey} />
                             </span>
                             <strong>{view.olympiadLabel}</strong>
                             {view.metaParts.length > 0 && (

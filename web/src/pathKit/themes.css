@@ -105,3 +105,10 @@
   --guideEnd: color-mix(in srgb, var(--tone) 76%, var(--sky));
   --pathway: color-mix(in srgb, white 62%, var(--sky));
 }
+html[data-theme="dark"] [data-oh-theme] {
+  --ink: #f1f5f9;
+  --muted: #94a3b8;
+  --line: #243247;
+  --slate: #cbd5e1;
+  --oh-title: #f1f5f9;
+}

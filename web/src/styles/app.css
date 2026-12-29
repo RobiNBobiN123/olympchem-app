@@ -3119,16 +3119,21 @@ html[data-theme="dark"] .phone-shell:not(.is-path-v6):not(.is-bank-v1) .nav-item
 .quiz-options.is-smiles-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  align-items: stretch;
   gap: 8px;
 }
 
 .quiz-opt.is-smile-card {
+  width: 100%;
+  height: 100%;
+  flex: 1;
   padding: 8px 6px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   min-width: 0;
 }
 
@@ -3136,8 +3141,45 @@ html[data-theme="dark"] .phone-shell:not(.is-path-v6):not(.is-bank-v1) .nav-item
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  flex: 1;
+  height: 100%;
+  gap: 6px;
   width: 100%;
+}
+
+.quiz-opt.is-smile-card .molecule-card.is-compact,
+.chain-opt-card .molecule-card.is-compact {
+  width: 100%;
+  max-width: 100%;
+  height: 112px;
+  margin: 0;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.quiz-opt.is-smile-card .molecule-svg-box,
+.chain-opt-card .molecule-svg-box {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.quiz-opt.is-smile-card .molecule-svg-box svg,
+.chain-opt-card .molecule-svg-box svg {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  display: block;
 }
 
 .quiz-opt.is-smile-card .quiz-opt-text {
@@ -3290,10 +3332,15 @@ html[data-theme="dark"] .phone-shell:not(.is-path-v6):not(.is-bank-v1) .nav-item
   margin-top: 8px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  align-items: stretch;
   gap: 8px;
 }
 
 .chain-opt-card {
+  width: 100%;
+  height: 100%;
+  flex: 1;
   padding: 7px 6px;
   border-radius: 13px;
   background: #FFFFFF;
@@ -3302,7 +3349,8 @@ html[data-theme="dark"] .phone-shell:not(.is-path-v6):not(.is-bank-v1) .nav-item
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 6px;
   text-align: center;
   min-width: 0;
 }
@@ -6513,11 +6561,7 @@ html[data-theme="dark"] .bank-card-title {
   color: var(--ink);
 }
 
-/* Keep 2D molecular SVG cards, schemes & PDF scans crisp white paper in dark mode */
-html[data-theme="dark"] .molecule-card,
-html[data-theme="dark"] .reaction-scheme-wrap,
-html[data-theme="dark"] .reaction-scheme-card,
-html[data-theme="dark"] .chat-mol-card,
+/* Keep scanned PDF pages on crisp white paper in dark mode */
 html[data-theme="dark"] .real-media-thumb-btn,
 html[data-theme="dark"] .real-lightbox-img {
   background: #FFFFFF;
@@ -6525,9 +6569,54 @@ html[data-theme="dark"] .real-lightbox-img {
   border-color: var(--border-strong);
 }
 
+/* Native dark mode for 2D molecular SVG cards & reaction schemes */
+html[data-theme="dark"] .reaction-scheme-wrap,
+html[data-theme="dark"] .reaction-scheme-card {
+  background: #132030;
+  color: #F1F5F9;
+  border-color: #2F4259;
+}
+
+html[data-theme="dark"] .molecule-card,
+html[data-theme="dark"] .chat-mol-card {
+  background: #1B2C40;
+  color: #F1F5F9;
+  border-color: #364B63;
+}
+
 html[data-theme="dark"] .molecule-caption,
+html[data-theme="dark"] .molecule-name,
 html[data-theme="dark"] .reaction-scheme-caption {
-  color: #334155;
+  color: #F1F5F9;
+}
+
+html[data-theme="dark"] .molecule-formula {
+  color: #B1BFCE;
+}
+
+html[data-theme="dark"] .scheme-text-pill {
+  background: #1B2C40;
+  border-color: #364B63;
+  color: #F1F5F9;
+}
+
+html[data-theme="dark"] .scheme-vert-line,
+html[data-theme="dark"] .scheme-cond-top {
+  color: #E2E8F0;
+}
+
+html[data-theme="dark"] .scheme-vert-shaft {
+  background: #CBD5E1;
+}
+
+html[data-theme="dark"] .scheme-cond-bot,
+html[data-theme="dark"] .scheme-plus {
+  color: #94A3B8;
+}
+
+html[data-theme="dark"] .molecule-svg-box svg,
+html[data-theme="dark"] .chat-mol-card svg {
+  filter: invert(1) hue-rotate(180deg) brightness(1.06);
 }
 
 .ed-warn-pill {

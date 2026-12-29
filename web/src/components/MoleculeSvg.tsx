@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { Maximize2 } from "lucide-react";
+import { useTaskUi } from "../taskUi/TaskUiContext";
 import { getCachedOpenChemLib, loadOpenChemLib } from "../utils/openChemLibLoader";
 import { ChemRichText } from "./ChemRichText";
 
@@ -9,6 +11,7 @@ interface MoleculeSvgProps {
   width?: number;
   height?: number;
   compact?: boolean;
+  disableZoom?: boolean;
 }
 
 export function MoleculeSvg({
@@ -18,7 +21,9 @@ export function MoleculeSvg({
   width = 148,
   height = 104,
   compact = false,
+  disableZoom = false,
 }: MoleculeSvgProps) {
+  const { taskUiV4, openMoleculeZoom } = useTaskUi();
   const uid = useId().replace(/:/g, "");
   const [ocl, setOcl] = useState(() => getCachedOpenChemLib());
 
@@ -84,7 +89,7 @@ export function MoleculeSvg({
 
   if (!svgMarkup) return null;
 
-  return (
+  const card = (
     <div className={`molecule-card ${compact ? "is-compact" : ""}`}>
       <div
         className="molecule-svg-box"
@@ -106,4 +111,23 @@ export function MoleculeSvg({
       )}
     </div>
   );
+
+  if (taskUiV4 && !disableZoom) {
+    return (
+      <div className="vt-mol-wrap">
+        {card}
+        <button
+          type="button"
+          className="vt-mol-zoom-btn"
+          aria-label={`Увеличить структуру${name ? `: ${name}` : ""}`}
+          data-testid="vt-mol-zoom-btn"
+          onClick={() => openMoleculeZoom({ smiles, name, formula })}
+        >
+          <Maximize2 size={14} />
+        </button>
+      </div>
+    );
+  }
+
+  return card;
 }

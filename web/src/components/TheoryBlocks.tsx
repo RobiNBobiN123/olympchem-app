@@ -60,7 +60,11 @@ export function TheoryBlocks({
             }
             return <SecondaryFormulaBlock key={blockKey} latex={block.latex} title={block.title} />;
           }
-          return <FormulaBlock key={blockKey} latex={block.latex} />;
+          return (
+            <div key={blockKey} data-vt-local="">
+              <FormulaBlock latex={block.latex} />
+            </div>
+          );
         }
 
         if (block.type === "table" && block.headers && block.rows) {
@@ -75,7 +79,7 @@ export function TheoryBlocks({
             );
           }
           return (
-            <div key={blockKey} className="chem-table-wrap">
+            <div key={blockKey} className="chem-table-wrap" data-vt-local="">
               <table className="chem-table">
                 <thead>
                   <tr>

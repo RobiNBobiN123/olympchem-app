@@ -512,6 +512,21 @@ html.is-tg-mini-app .phone-shell.is-bank-v1 {
   color: #a34141;
 }
 
+.ohb-source-icon.is-emblem {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: transparent;
+  padding: 0;
+}
+
+.ohb-source-emblem {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
 .ohb-source strong {
   font-weight: 700;
   color: var(--ohb-ink);
@@ -1237,6 +1252,11 @@ html[data-theme="dark"] .ohb-source-icon.is-vsesib_ze {
 html[data-theme="dark"] .ohb-source-icon.is-mosh_ze {
   background: #381a24;
   color: #fda4af;
+}
+html[data-theme="dark"] .ohb-source-icon.is-emblem {
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 7px;
+  padding: 2px;
 }
 
 html[data-theme="dark"] .ohb-tag.is-green {

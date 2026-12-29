@@ -105,6 +105,23 @@ export interface AuthSession {
   label: string;
   displayName: string;
   access?: KeyAccessConfig;
+  permissions?: AdminPermissions;
+  adminScope?: AdminScope;
+}
+
+export interface AdminPermissions {
+  viewMonitoring: boolean;
+  support: boolean;
+  publishCalendar: boolean;
+  manageOps: boolean;
+  manageAccess: boolean;
+}
+
+export interface AdminScope {
+  schoolId: string;
+  allSchool?: boolean;
+  allowedGrades: string[];
+  allowedTracks: string[];
 }
 
 export interface MoleculeSpec {
@@ -577,4 +594,306 @@ export interface AdminMonitoringPayload {
   keys: MonitoringKeyOption[];
   students: MonitoringStudentRecord[];
   liveFeed: ActivityEventRecord[];
+}
+
+// ==================== VALENT CONTROL TYPES ====================
+
+export interface ControlProfile {
+  displayName: string;
+  grade: string;
+  target: string;
+  avatarElement: string | null;
+  weeklyGoal: number;
+  timezone: string;
+  updatedAt: string | null;
+}
+
+export interface ControlAward {
+  code: string;
+  name: string;
+  z: number;
+  rule: string;
+  target: number;
+  available: boolean;
+  tint: string;
+  edge: string;
+  txt: string;
+  earned: boolean;
+  earnedAt: string | null;
+  newlyEarned?: boolean;
+  progress: number;
+  rawCount: number;
+}
+
+export interface ControlCalendarEvent {
+  id: string;
+  scope: "school" | "private";
+  type: number; // 0=Регистрация, 1=Сдать работу, 2=Очный тур, 3=Тренировка
+  olympiad?: string;
+  stage?: string;
+  title: string;
+  note?: string;
+  sourceUrl?: string;
+  verifiedAt?: string | null;
+  verifiedBy?: string;
+  sourceTimezone: string;
+  allDay: boolean;
+  localDate: string;
+  timeStr: string;
+  dueAtUtc: string;
+  durationMinutes?: number;
+  state: "draft" | "scheduled" | "published" | "cancelled" | "archived";
+  revision: number;
+  significantRevision?: number;
+  updatedAt: string;
+  done: boolean;
+  previouslyMarked?: boolean;
+  needsReconfirm?: boolean;
+  alertMinutes?: number;
+  publishAt?: string | null;
+  audience?: { all: boolean; grades: string[]; tracks: string[] };
+  revisions?: Array<{ revision: number; at: string; actor: string; action: string; summary: string }>;
+  stats?: { recipients: number; sent: number; failed: number; read: number; marked: number };
+}
+
+export interface ControlNotification {
+  id: string;
+  eventId: string;
+  title: string;
+  type: number;
+  localDate: string;
+  timeStr: string;
+  dueAtUtc: string;
+  state: string;
+  sentAt: string;
+  readAt: string | null;
+}
+
+export interface ControlWeekBar {
+  date: string;
+  label?: string;
+  solved: number;
+  attempts: number;
+  wrong?: number;
+  activeMs?: number;
+  activeUsers?: number;
+}
+
+export interface ControlReviewItem {
+  source: "course" | "quick" | "real";
+  item: string;
+  title: string;
+  section: string;
+  lessonId?: string;
+  stepIndex?: number;
+  status: string;
+}
+
+export interface ControlCabinetPayload {
+  ok: boolean;
+  serverTime: string;
+  analyticsEnabled?: boolean;
+  calendarEnabled?: boolean;
+  profile: ControlProfile;
+  timezone: string;
+  verificationNote: string;
+  totals: {
+    solved: number;
+    solvedVerified: number;
+    solvedMarkedReal: number;
+    recovered: number;
+    legacyCompletedLessons: number;
+    legacyCompletedSteps: number;
+    hasFactsHistory: boolean;
+    observationsStartedAt: number | null;
+  };
+  streak: number;
+  weekGoal: {
+    target: number;
+    done: number;
+    days: Array<{ date: string; active: boolean }>;
+  };
+  period7: {
+    newSolved: number;
+    firstRate: number | null;
+    firstCorrect: number;
+    denominator: number;
+    wrong: number;
+    activeMs: number;
+    bars: ControlWeekBar[];
+  };
+  period28: {
+    newSolved: number;
+    firstRate: number | null;
+    firstCorrect: number;
+    denominator: number;
+    wrong: number;
+    activeMs: number;
+    sections: Array<{ section: string; ok: number; total: number; pct: number | null }>;
+    heatmap: Array<{ date: string; active: boolean; solved: number; attempts: number }>;
+  };
+  reviewQueue: ControlReviewItem[];
+  manualRealReview: Array<{ id: number; title: string; section: string; olympiad: string }>;
+  awards: ControlAward[];
+  calendar: {
+    events: ControlCalendarEvent[];
+    notifications: ControlNotification[];
+    unreadNotifications: number;
+    timezone: string;
+  };
+}
+
+export interface ControlOverviewPayload {
+  ok: boolean;
+  serverTime: string;
+  timezone: string;
+  period: string;
+  fromDate: string;
+  toDate: string;
+  scope: AdminScope;
+  onlineNow: number;
+  totalStudents: number;
+  activeStudents: number;
+  solvedTotal: number;
+  activeMsTotal: number;
+  firstRate: number | null;
+  firstCorrect: number;
+  firstDenominator: number;
+  aiTodayRequests: number;
+  aiTodayPrimary: number;
+  aiTodayFallback: number;
+  aiTodayCostCny: number;
+  aiEnabled: boolean;
+  waitingTickets: number;
+  upcomingEvents: number;
+  servicesHealthy: boolean;
+  bars: ControlWeekBar[];
+  struggling: Array<{
+    code: string;
+    displayName: string;
+    grade: string;
+    title: string;
+    source: string;
+    item: string;
+    lessonId?: string;
+    stepIndex?: number;
+    wrongCount: number;
+  }>;
+  recentActions: Array<{
+    id: string;
+    at: string;
+    code: string;
+    displayName: string;
+    kind: string;
+    title: string;
+    ok?: boolean;
+  }>;
+}
+
+export interface ControlStudentRow {
+  code: string;
+  displayName: string;
+  label: string;
+  grade: string;
+  target: string;
+  isOnline: boolean;
+  lastSeenAt: string | null;
+  currentActivity: string;
+  todayWrong: number;
+  todaySolved: number;
+  completedSteps: number;
+  allowedTracks: string[];
+}
+
+export interface ControlStudentsPayload {
+  ok: boolean;
+  total: number;
+  page: number;
+  pageSize: number;
+  items: ControlStudentRow[];
+}
+
+export interface ControlStudentDetailPayload {
+  ok: boolean;
+  student: {
+    code: string;
+    label: string;
+    isOnline: boolean;
+    lastSeenAt: string | null;
+    currentActivity: string;
+    access: KeyAccessConfig;
+    quota: ChatQuotaInfo;
+    legacyDetail: StudentProgressDetail | null;
+    timeline: Array<{
+      id: string;
+      seq: number;
+      at: number;
+      kind: string;
+      source: string;
+      item: string;
+      title?: string;
+      lessonId?: string;
+      stepIndex?: number;
+      ok?: boolean;
+      on?: boolean;
+    }>;
+  } & Omit<ControlCabinetPayload, "calendar" | "ok" | "serverTime">;
+}
+
+export interface ControlTicket {
+  code: string;
+  displayName: string;
+  label: string;
+  status: "new" | "in_progress" | "closed";
+  assigneeCode: string | null;
+  assigneeName: string | null;
+  escalatedAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+  context: string;
+  contextMeta: ChatContextMeta | null;
+  reason: string;
+  waitMinutes: number;
+  unreadByAdmin: number;
+  messages: ChatMessage[];
+}
+
+export interface ControlSystemHealthPayload {
+  ok: boolean;
+  schemaVersion: number;
+  serverTime: string;
+  windowMinutes: number;
+  lastSyncAt: string | null;
+  curriculumVersion?: string;
+  realVersion?: string;
+  queues: {
+    pendingDeliveries: number;
+    failedDeliveries: number;
+    oldestPendingAgeSec: number;
+  };
+  services: Array<{
+    key: string;
+    label: string;
+    status: "ok" | "degraded" | "error" | "no_data";
+    requests: number;
+    errorRate: number | null;
+    timeoutRate: number | null;
+    p95Ms: number | null;
+    lastError: { code: string; status: number; at: string; reqId?: string } | null;
+    lastSuccessAt: string | null;
+  }>;
+  flags: {
+    analyticsEnabled: boolean;
+    calendarEnabled: boolean;
+    deliveryEnabled: boolean;
+  };
+  audit: Array<{
+    id: string;
+    at: string;
+    actorCode: string;
+    actorRole: string;
+    action: string;
+    target: string;
+    result: string;
+  }>;
 }

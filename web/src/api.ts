@@ -921,7 +921,8 @@ export async function sendMyChatMessage(
   context?: string,
   escalate?: boolean,
   contextMeta?: ChatContextMeta,
-  returnScope?: "current" | "all"
+  returnScope?: "current" | "all",
+  clientMsgId?: string
 ): Promise<{
   ok: boolean;
   mode: "human" | "deepseek";
@@ -943,6 +944,7 @@ export async function sendMyChatMessage(
       ...(contextMeta ? { contextMeta } : {}),
       ...(returnScope ? { returnScope } : {}),
       ...(escalate ? { escalate: true } : {}),
+      ...(clientMsgId ? { clientMsgId } : {}),
     }),
   });
   if (!res.reachable || !res.json) {

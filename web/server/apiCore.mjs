@@ -3,6 +3,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+import {
+  addDaysToDateStr,
+  computeSummaryFromFacts,
+  createControlStore,
+  DEFAULT_SCHOOL_ID,
+  DEFAULT_TIMEZONE,
+  formatLocalDate,
+  getRecordAdminScope,
+  getRecordPermissions,
+  isValidTimezone,
+  sanitizeAdminScopeInput,
+  sanitizePermissionsInput,
+  startOfLocalDayUtc,
+} from "./controlStore.mjs";
+import { buildEventIcs } from "./ics.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(__dirname, "..");
@@ -596,7 +611,73 @@ function loadPresenceStore() {
   return presenceStore;
 }
 
+const controlStore = createControlStore(DATA_STORE_DIR);
+
+const isAnalyticsEnabled = () => process.env.VALENT_ANALYTICS_ENABLED !== "0";
+const isCalendarEnabled = () => process.env.VALENT_CALENDAR_ENABLED !== "0";
+const isDeliveryEnabled = () => process.env.VALENT_DELIVERY_ENABLED !== "0";
+
+let calendarSchedulerTimer = null;
+
+function resolveFactMetadata(source, item) {
+  if (source === "inorg_check") {
+    const inorganicLessons = [];
+    for (const [lid, info] of lessonMap.entries()) {
+      if (info.sectionId === "inorganic" && info.trackId === "vsosh_re") {
+        inorganicLessons.push({
+          id: lid,
+          stepCount: Math.max(1, info.lesson.steps?.length || info.lesson.stepCount || 1),
+        });
+      }
+    }
+    return { inorganicLessons };
+  }
+  if (source === "course") {
+    const [lessonId] = String(item || "").split(":");
+    const info = lessonMap.get(lessonId);
+    if (!info) return {};
+    const les = info.lesson;
+    const isElectrolysis =
+      lessonId === "vsosh_re:physical:11" ||
+      /электролиз/i.test(`${les.title || ""} ${les.subtitle || ""}`);
+    const requiredExerciseCount = (les.steps || []).filter(
+      (st) => st.stepType !== "theory" && (st.prompt || st.chain || (st.multiParts && st.multiParts.length > 0))
+    ).length;
+    return {
+      section: info.sectionId,
+      trackId: info.trackId,
+      isElectrolysis,
+      isFinalStage: info.trackId === "vsosh_ze",
+      requiredExerciseCount,
+    };
+  }
+  if (source === "quick") {
+    const pb = quickProblemMap.get(String(item || ""));
+    if (!pb) return {};
+    const tags = Array.isArray(pb.tags) ? pb.tags.join(" ") : "";
+    return {
+      section: pb.section,
+      trackId: pb.trackId || "vsosh_re",
+      isElectrolysis: /электролиз/i.test(`${pb.title || ""} ${tags}`),
+      isFinalStage: pb.trackId === "vsosh_ze",
+    };
+  }
+  if (source === "real") {
+    const rid = Number(String(item || "").replace(/^real:/, ""));
+    const rp = realProblemMap.get(rid);
+    if (!rp) return {};
+    const concepts = Array.isArray(rp.keyConcepts) ? rp.keyConcepts.join(" ") : "";
+    return {
+      section: rp.section,
+      isElectrolysis: /электролиз/i.test(`${rp.title || ""} ${rp.lessonTitle || ""} ${concepts}`),
+      isFinalStage: rp.olympiadKey === "vsosh_ze" || rp.olympiadKey === "vsesib_ze" || rp.olympiadKey === "mosh_ze",
+    };
+  }
+  return {};
+}
+
 export function flushPresenceSync() {
+  controlStore.flushSync();
   if (presenceSaveTimer) {
     clearTimeout(presenceSaveTimer);
     presenceSaveTimer = null;
@@ -2116,6 +2197,42 @@ function requireAdmin(req, res, keys) {
   return found;
 }
 
+function requirePerm(req, res, keys, perm) {
+  const actor = requireAdmin(req, res, keys);
+  if (!actor) return null;
+  const perms = getRecordPermissions(actor);
+  if (!perms[perm]) {
+    sendJson(req, res, 403, { ok: false, error: `Недостаточно прав (${perm})` });
+    return null;
+  }
+  return actor;
+}
+
+function classifyTelemetryBucket(pathname) {
+  if (pathname.startsWith("/api/calendar") || pathname.startsWith("/api/admin/calendar")) return "calendar";
+  if (pathname.startsWith("/api/chat") || pathname.startsWith("/api/admin/ai-config")) return "ai";
+  if (pathname.startsWith("/api/real-problem") || pathname.startsWith("/api/quick-problem")) return "bank";
+  if (pathname === "/api/ping" || pathname.startsWith("/api/control/")) return "sync";
+  return "api";
+}
+
+function isStudentInAdminScope(studentRec, actor) {
+  const scope = getRecordAdminScope(actor);
+  const stSchool = studentRec.schoolId || DEFAULT_SCHOOL_ID;
+  if (stSchool !== scope.schoolId) return false;
+  if (scope.allSchool) return true;
+  const profile = controlStore.getProfile(studentRec.code, studentRec.label);
+  const stGrade = profile.grade || "";
+  const stTracks = Array.isArray(studentRec.access?.allowedTracks)
+    ? studentRec.access.allowedTracks
+    : [];
+  const gradeOk =
+    !stGrade || scope.allowedGrades.includes(String(stGrade));
+  const trackOk =
+    stTracks.length === 0 || stTracks.some((t) => scope.allowedTracks.includes(t));
+  return gradeOk && trackOk;
+}
+
 // ==================== API MIDDLEWARE ====================
 
 export function createApiMiddleware() {
@@ -2123,6 +2240,22 @@ export function createApiMiddleware() {
   loadPresenceStore();
   getMediaSecret();
   reloadContentCaches();
+
+  if (!calendarSchedulerTimer) {
+    calendarSchedulerTimer = setInterval(() => {
+      if (!isCalendarEnabled()) return;
+      try {
+        controlStore.runCalendarTick(loadKeysStore(), Date.now(), {
+          deliveryEnabled: isDeliveryEnabled(),
+        });
+      } catch {
+        // non-fatal scheduler tick
+      }
+    }, 30_000);
+    if (typeof calendarSchedulerTimer.unref === "function") {
+      calendarSchedulerTimer.unref();
+    }
+  }
 
   return async function olympChemApiMiddleware(req, res, next) {
     const reqUrl = req.url || "/";
@@ -2141,8 +2274,40 @@ export function createApiMiddleware() {
 
     const url = new URL(reqUrl, "http://localhost");
     const pathname = url.pathname;
+    const reqStartMs = Date.now();
+    const reqId = crypto.randomBytes(4).toString("hex");
+    const bucket = classifyTelemetryBucket(pathname);
+    res.setHeader("X-Request-Id", reqId);
+    const origEnd = res.end.bind(res);
+    let telemetryRecorded = false;
+    res.end = (...args) => {
+      if (!telemetryRecorded) {
+        telemetryRecorded = true;
+        controlStore.recordTelemetry(bucket, Date.now() - reqStartMs, res.statusCode || 200, {
+          reqId,
+        });
+      }
+      return origEnd(...args);
+    };
 
     try {
+      const activeFault = controlStore.getActiveFault(bucket);
+      if (
+        activeFault &&
+        !pathname.startsWith("/api/admin/control/system") &&
+        !pathname.startsWith("/api/health") &&
+        !pathname.startsWith("/api/auth/")
+      ) {
+        if (activeFault.latencyMs > 0) {
+          await new Promise((r) => setTimeout(r, Math.min(2000, activeFault.latencyMs)));
+        }
+        sendJson(req, res, activeFault.status || 500, {
+          ok: false,
+          code: activeFault.code || "SIMULATED_FAULT",
+          error: "Временный сбой сервиса (тестовая имитация)",
+        });
+        return;
+      }
       // Health check
       if (method === "GET" && pathname === "/api/health") {
         const stats = getServerStatsSummary();
@@ -2254,6 +2419,12 @@ export function createApiMiddleware() {
             label: record.label,
             displayName: fallbackName,
             access: sanitizeAccessConfig(record.access, record.role),
+            ...(record.role === "root_admin" || record.role === "admin"
+              ? {
+                  permissions: getRecordPermissions(record),
+                  adminScope: getRecordAdminScope(record),
+                }
+              : {}),
           },
         });
         return;
@@ -2287,6 +2458,12 @@ export function createApiMiddleware() {
           label: found.label,
           access: sanitizeAccessConfig(found.access, found.role),
           curriculumVersion,
+          ...(found.role === "root_admin" || found.role === "admin"
+            ? {
+                permissions: getRecordPermissions(found),
+                adminScope: getRecordAdminScope(found),
+              }
+            : {}),
         });
         return;
       }
@@ -2594,6 +2771,10 @@ export function createApiMiddleware() {
         const scopeKey = computeChatScopeKey(contextMeta, context);
         const returnCurrentOnly = body.returnScope === "current";
         const directToAdmin = !isAdminUser && body.escalate === true;
+        const clientMsgId =
+          typeof body.clientMsgId === "string" && body.clientMsgId.trim()
+            ? body.clientMsgId.trim().slice(0, 80)
+            : "";
 
         const chats = loadSupportChats();
         const nowIso = new Date().toISOString();
@@ -2601,12 +2782,42 @@ export function createApiMiddleware() {
         const existing = chats[auth.record.code] || buildEmptyChatThread(auth.record, auth.deviceId);
         const messages = Array.isArray(existing.messages) ? [...existing.messages] : [];
 
+        // Idempotent replay check by clientMsgId
+        if (clientMsgId && messages.some((m) => m.clientMsgId === clientMsgId)) {
+          const dupQuota = isAdminUser
+            ? {
+                enabled: aiMode === "deepseek",
+                usedWeighted: 0,
+                limitWeighted: Number(cfg.dailyWeightedTokenLimit || 10000),
+                remainingPct: 100,
+                maxMessageChars: 2000,
+                todayRequests: 0,
+              }
+            : getUserQuotaSnapshot(auth.record.code, cfg);
+          const rawMsgsDup = returnCurrentOnly
+            ? messages.filter((m) => (m.scopeKey || "general") === scopeKey)
+            : messages;
+          sendJson(req, res, 200, {
+            ok: true,
+            deduped: true,
+            mode: aiMode,
+            quota: dupQuota,
+            scopeKey,
+            allMessagesCount: messages.length,
+            thread: { ...existing, messages: sanitizeChatMessagesForUser(rawMsgsDup, isAdminUser) },
+          });
+          return;
+        }
+
+        const userMsgId = `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
         const userMsg = {
-          id: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+          id: userMsgId,
+          ...(clientMsgId ? { clientMsgId } : {}),
           sender: "user",
           senderName,
           text,
           scopeKey,
+          ...(directToAdmin ? { escalated: true } : {}),
           ...(context ? { context } : {}),
           at: nowIso,
         };
@@ -2622,11 +2833,18 @@ export function createApiMiddleware() {
           messages,
         };
 
+        let escalatedNow = false;
         if (aiMode !== "deepseek") {
-          if (!isAdminUser) thread.unreadByAdmin += 1;
+          if (!isAdminUser) {
+            thread.unreadByAdmin += 1;
+            escalatedNow = true;
+            userMsg.escalated = true;
+          }
         } else if (directToAdmin) {
           thread.unreadByAdmin += 1;
+          escalatedNow = true;
         } else {
+          const aiStart = Date.now();
           const aiRes = await maybeReplyWithDeepSeek(
             thread,
             context,
@@ -2636,6 +2854,7 @@ export function createApiMiddleware() {
             scopeKey
           );
           if (aiRes?.text) {
+            controlStore.recordTelemetry("ai", Date.now() - aiStart, 200, { reqId });
             const aiNow = new Date().toISOString();
             thread.messages.push({
               id: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
@@ -2650,10 +2869,27 @@ export function createApiMiddleware() {
             thread.updatedAt = aiNow;
             if (!isAdminUser && aiRes.escalateAdmin) {
               thread.unreadByAdmin += 1;
+              escalatedNow = true;
+              userMsg.escalated = true;
             }
           } else if (!isAdminUser) {
+            controlStore.recordTelemetry("ai", Date.now() - aiStart, 502, { reqId, errorCode: "AI_FALLBACK_ADMIN" });
             thread.unreadByAdmin += 1;
+            escalatedNow = true;
+            userMsg.escalated = true;
           }
+        }
+
+        if (escalatedNow && !isAdminUser) {
+          controlStore.ensureEscalatedTicket({
+            code: auth.record.code,
+            displayName: senderName,
+            label: auth.record.label || "",
+            context,
+            contextMeta,
+            reason: directToAdmin ? "student_request" : "ai_escalation",
+            messageId: userMsgId,
+          });
         }
 
         if (thread.messages.length > 600) {
@@ -3522,7 +3758,7 @@ export function createApiMiddleware() {
 
       if (pathname === "/api/keys" && method === "POST") {
         const keys = loadKeysStore();
-        const actor = requireAdmin(req, res, keys);
+        const actor = requirePerm(req, res, keys, "manageAccess");
         if (!actor) return;
 
         const body = await readJsonBody(req);
@@ -3545,6 +3781,12 @@ export function createApiMiddleware() {
           ? Math.min(20, Math.max(1, Math.floor(rawCount)))
           : 1;
         const access = sanitizeAccessConfig(body.access, role);
+        const schoolId =
+          typeof body.schoolId === "string" && body.schoolId.trim()
+            ? body.schoolId.trim().slice(0, 64)
+            : DEFAULT_SCHOOL_ID;
+        const permissions = role === "admin" ? sanitizePermissionsInput(body.permissions) : undefined;
+        const adminScope = role === "admin" ? sanitizeAdminScopeInput(body.adminScope, schoolId) : undefined;
 
         const existingSet = new Set(keys.map((k) => k.code));
         const created = [];
@@ -3562,12 +3804,22 @@ export function createApiMiddleware() {
             createdAt: now,
             createdBy: actor.code,
             revoked: false,
+            schoolId,
+            ...(permissions ? { permissions } : {}),
+            ...(adminScope ? { adminScope } : {}),
             access,
           });
         }
 
         const updated = [...keys.slice(0, 1), ...created, ...keys.slice(1)];
         saveKeysStore(updated);
+        controlStore.appendAudit({
+          actorCode: actor.code,
+          actorRole: actor.role,
+          action: "keys.create",
+          target: created.map((c) => c.code).join(","),
+          meta: { role, count },
+        });
         sendJson(req, res, 201, { ok: true, keys: created });
         return;
       }
@@ -3612,7 +3864,8 @@ export function createApiMiddleware() {
           .trim()
           .toUpperCase();
         const keys = loadKeysStore();
-        if (!requireAdmin(req, res, keys)) return;
+        const actor = requirePerm(req, res, keys, "manageAccess");
+        if (!actor) return;
 
         const targetIdx = keys.findIndex((k) => k.code === targetCode);
         if (targetIdx === -1) {
@@ -3635,6 +3888,14 @@ export function createApiMiddleware() {
             body.access !== undefined
               ? sanitizeAccessConfig(body.access, nextRole)
               : sanitizeAccessConfig(curr.access, nextRole);
+          const nextPerms =
+            nextRole === "admin" && body.permissions !== undefined
+              ? sanitizePermissionsInput(body.permissions)
+              : curr.permissions;
+          const nextAdminScope =
+            nextRole === "admin" && body.adminScope !== undefined
+              ? sanitizeAdminScopeInput(body.adminScope, curr.schoolId || DEFAULT_SCHOOL_ID)
+              : curr.adminScope;
           keys[targetIdx] = {
             ...curr,
             role: nextRole,
@@ -3649,9 +3910,18 @@ export function createApiMiddleware() {
                 : typeof body.maxUses === "number" && body.maxUses >= 1
                 ? Math.floor(body.maxUses)
                 : curr.maxUses,
+            ...(nextPerms ? { permissions: nextPerms } : {}),
+            ...(nextAdminScope ? { adminScope: nextAdminScope } : {}),
             access: nextAccess,
           };
           saveKeysStore(keys);
+          controlStore.appendAudit({
+            actorCode: actor.code,
+            actorRole: actor.role,
+            action: "keys.update",
+            target: targetCode,
+            meta: { revoked: keys[targetIdx].revoked, role: nextRole },
+          });
           sendJson(req, res, 200, { ok: true, key: keys[targetIdx] });
           return;
         }
@@ -3832,6 +4102,716 @@ export function createApiMiddleware() {
         const text = typeof body.text === "string" ? body.text : "";
         const match = decodeWatermarkFromText(text, keys);
         sendJson(req, res, 200, { ok: true, match });
+        return;
+      }
+
+      // ==================== VALENT CONTROL: STUDENT CABINET & FACTS ====================
+      if (method === "GET" && pathname === "/api/control/cabinet") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const tzParam = url.searchParams.get("tz") || "";
+        const entry = ensurePresenceEntry(auth.record.code);
+        const devId = auth.deviceId || getHeaderDeviceId(req);
+        const legacyDetail =
+          (devId && entry.devices?.[devId]?.progressDetail) ||
+          Object.values(entry.devices || {}).find((d) => d?.progressDetail)?.progressDetail ||
+          null;
+
+        const analytics = controlStore.buildStudentAnalytics(auth.record.code, {
+          displayName: auth.record.label || "Участник",
+          timezone: isValidTimezone(tzParam) ? tzParam : undefined,
+          legacyDetail,
+          realProblemMap,
+          resolveMeta: resolveFactMetadata,
+          resolveSection: (f) => resolveFactMetadata(f.source, f.item).section || "general",
+        });
+
+        const cal = isCalendarEnabled()
+          ? controlStore.getEventsForUser(auth.record, Date.now())
+          : { events: [], notifications: [], unreadNotifications: 0, timezone: analytics.timezone };
+
+        sendJson(req, res, 200, {
+          ok: true,
+          serverTime: new Date().toISOString(),
+          analyticsEnabled: isAnalyticsEnabled(),
+          calendarEnabled: isCalendarEnabled(),
+          ...analytics,
+          calendar: cal,
+        });
+        return;
+      }
+
+      if (method === "PATCH" && pathname === "/api/control/profile") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const body = await readJsonBody(req);
+        // Recompute earned awards before validating avatarElement
+        const entry = ensurePresenceEntry(auth.record.code);
+        const legacyDetail =
+          Object.values(entry.devices || {}).find((d) => d?.progressDetail)?.progressDetail || null;
+        controlStore.buildStudentAnalytics(auth.record.code, {
+          displayName: auth.record.label || "Участник",
+          legacyDetail,
+          realProblemMap,
+          resolveMeta: resolveFactMetadata,
+        });
+        const earnedSet = controlStore.getEarnedAwardCodesSet(auth.record.code);
+        const resUpd = controlStore.updateProfile(auth.record.code, {
+          displayName: body.displayName,
+          grade: body.grade,
+          target: body.target,
+          avatarElement: body.avatarElement,
+          weeklyGoal: body.weeklyGoal,
+          timezone: body.timezone,
+        }, earnedSet);
+        if (!resUpd.ok) {
+          sendJson(req, res, resUpd.status || 400, { ok: false, error: resUpd.error });
+          return;
+        }
+        sendJson(req, res, 200, { ok: true, profile: resUpd.profile });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/control/facts") {
+        if (!isAnalyticsEnabled()) {
+          sendJson(req, res, 200, { ok: true, disabled: true });
+          return;
+        }
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+
+        const body = await readJsonBody(req);
+        const items = Array.isArray(body.facts) ? body.facts.slice(0, 50) : [body];
+        const results = [];
+        for (const raw of items) {
+          if (!raw || typeof raw !== "object") continue;
+          const r = controlStore.recordFact(raw, auth.record);
+          if (!r.ok) {
+            sendJson(req, res, r.status || 400, { ok: false, error: r.error });
+            return;
+          }
+          results.push({ ok: true, deduped: Boolean(r.deduped), ignored: Boolean(r.ignored), seq: r.fact?.seq });
+        }
+        sendJson(req, res, 200, { ok: true, results });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/control/session-heartbeat") {
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const devId = auth.deviceId || getHeaderDeviceId(req);
+        const hb = controlStore.recordSessionHeartbeat(auth.record.code, devId, body, Date.now());
+        sendJson(req, res, 200, hb);
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/control/notifications/read") {
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const out = controlStore.markNotificationsRead(auth.record.code, body.ids);
+        sendJson(req, res, 200, out);
+        return;
+      }
+
+      // ==================== VALENT CONTROL: UNIFIED CALENDAR ====================
+      if (method === "GET" && pathname === "/api/calendar/events") {
+        if (!isCalendarEnabled()) {
+          sendJson(req, res, 200, { ok: true, disabled: true, events: [], notifications: [], unreadNotifications: 0 });
+          return;
+        }
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+        controlStore.runCalendarTick(keys, Date.now(), { deliveryEnabled: isDeliveryEnabled() });
+        const cal = controlStore.getEventsForUser(auth.record, Date.now());
+        sendJson(req, res, 200, { ok: true, ...cal });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/calendar/private") {
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+        const body = await readJsonBody(req);
+        const profile = controlStore.getProfile(auth.record.code, auth.record.label);
+        const r = controlStore.createPrivateEvent(auth.record.code, body, profile.timezone);
+        if (!r.ok) {
+          sendJson(req, res, r.status || 400, { ok: false, error: r.error });
+          return;
+        }
+        sendJson(req, res, 201, { ok: true, event: r.event });
+        return;
+      }
+
+      if (pathname.startsWith("/api/calendar/private/") && (method === "PATCH" || method === "DELETE")) {
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+        const evId = decodeURIComponent(pathname.slice("/api/calendar/private/".length));
+        if (method === "DELETE") {
+          const r = controlStore.deletePrivateEvent(auth.record.code, evId);
+          sendJson(req, res, r.ok ? 200 : r.status || 400, r);
+          return;
+        }
+        const body = await readJsonBody(req);
+        const r = controlStore.updatePrivateEvent(auth.record.code, evId, body);
+        sendJson(req, res, r.ok ? 200 : r.status || 400, r);
+        return;
+      }
+
+      if (pathname.startsWith("/api/calendar/school/") && pathname.endsWith("/mark") && method === "PUT") {
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+        const evId = decodeURIComponent(
+          pathname.slice("/api/calendar/school/".length, pathname.length - "/mark".length)
+        );
+        const body = await readJsonBody(req);
+        const r = controlStore.setSchoolEventMark(auth.record, evId, body);
+        sendJson(req, res, r.ok ? 200 : r.status || 400, r);
+        return;
+      }
+
+      if (pathname.startsWith("/api/calendar/events/") && pathname.endsWith("/ics") && method === "GET") {
+        const keys = loadKeysStore();
+        const auth = requireValidUser(req, res, keys);
+        if (!auth) return;
+        const evId = decodeURIComponent(
+          pathname.slice("/api/calendar/events/".length, pathname.length - "/ics".length)
+        );
+        const r = controlStore.getEventForIcsExport(auth.record, evId);
+        if (!r.ok) {
+          sendJson(req, res, r.status || 404, { ok: false, error: r.error });
+          return;
+        }
+        const alertMin = url.searchParams.get("alert");
+        const icsText = buildEventIcs(r.event, {
+          alertMinutes: alertMin !== null ? Number(alertMin) : r.event.alertMinutes,
+        });
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="Valent-${r.event.localDate || "event"}.ics"`);
+        res.setHeader("Cache-Control", "no-store");
+        res.end(icsText);
+        return;
+      }
+
+      // ==================== VALENT CONTROL: ADMIN CALENDAR ====================
+      if (pathname === "/api/admin/calendar/events" && method === "GET") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "publishCalendar");
+        if (!actor) return;
+        const events = controlStore.getAdminCalendarEvents(actor, keys);
+        sendJson(req, res, 200, { ok: true, events, scope: getRecordAdminScope(actor) });
+        return;
+      }
+
+      if (pathname === "/api/admin/calendar/events" && method === "POST") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "publishCalendar");
+        if (!actor) return;
+        const body = await readJsonBody(req);
+        const r = controlStore.createSchoolEvent(actor, body, keys);
+        sendJson(req, res, r.ok ? 201 : r.status || 400, r);
+        return;
+      }
+
+      if (pathname === "/api/admin/calendar/tick" && method === "POST") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "publishCalendar");
+        if (!actor) return;
+        const body = await readJsonBody(req).catch(() => ({}));
+        const fakeNow =
+          process.env.VALENT_ALLOW_TEST_FAULT === "1" && Number.isFinite(Number(body.nowMs))
+            ? Number(body.nowMs)
+            : Date.now();
+        const out = controlStore.runCalendarTick(keys, fakeNow, {
+          deliveryEnabled: isDeliveryEnabled(),
+        });
+        sendJson(req, res, 200, { ok: true, ...out });
+        return;
+      }
+
+      if (pathname.startsWith("/api/admin/calendar/events/")) {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "publishCalendar");
+        if (!actor) return;
+        const rest = pathname.slice("/api/admin/calendar/events/".length);
+        const parts = rest.split("/");
+        const evId = decodeURIComponent(parts[0] || "");
+        const action = parts[1] || "";
+
+        if (!action && method === "PATCH") {
+          const body = await readJsonBody(req);
+          const r = controlStore.updateSchoolEvent(actor, evId, body, keys);
+          sendJson(req, res, r.ok ? 200 : r.status || 400, r);
+          return;
+        }
+        if (action === "publish" && method === "POST") {
+          const body = await readJsonBody(req).catch(() => ({}));
+          const fakeNow =
+            process.env.VALENT_ALLOW_TEST_FAULT === "1" && Number.isFinite(Number(body.nowMs))
+              ? Number(body.nowMs)
+              : Date.now();
+          const r = controlStore.publishSchoolEvent(actor, evId, body, keys, {
+            nowMs: fakeNow,
+            deliveryEnabled: isDeliveryEnabled(),
+          });
+          sendJson(req, res, r.ok ? 200 : r.status || 400, r);
+          return;
+        }
+        if ((action === "cancel" || action === "archive") && method === "POST") {
+          const body = await readJsonBody(req).catch(() => ({}));
+          const target = action === "cancel" ? "cancelled" : "archived";
+          const r = controlStore.changeSchoolEventState(actor, evId, target, body.expectedRevision);
+          sendJson(req, res, r.ok ? 200 : r.status || 400, r);
+          return;
+        }
+        if (action === "duplicate" && method === "POST") {
+          const r = controlStore.duplicateSchoolEvent(actor, evId, keys);
+          sendJson(req, res, r.ok ? 201 : r.status || 400, r);
+          return;
+        }
+        if (action === "preview" && method === "POST") {
+          const events = controlStore.getAdminCalendarEvents(actor, keys);
+          const found = events.find((e) => e.id === evId);
+          if (!found) {
+            sendJson(req, res, 404, { ok: false, error: "Событие не найдено" });
+            return;
+          }
+          sendJson(req, res, 200, { ok: true, event: found, recipientCount: found.stats.recipients });
+          return;
+        }
+      }
+
+      // ==================== VALENT CONTROL: ADMIN MONITORING / TICKETS / SYSTEM ====================
+      if (pathname === "/api/admin/control/overview" && method === "GET") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "viewMonitoring");
+        if (!actor) return;
+
+        const nowMs = Date.now();
+        const zone = isValidTimezone(url.searchParams.get("tz") || "")
+          ? url.searchParams.get("tz")
+          : DEFAULT_TIMEZONE;
+        const period = url.searchParams.get("period") || "7d";
+        const todayStr = formatLocalDate(nowMs, zone);
+        let fromDateStr = todayStr;
+        let toDateStr = addDaysToDateStr(todayStr, 1);
+        if (period === "7d") fromDateStr = addDaysToDateStr(todayStr, -6);
+        else if (period === "28d") fromDateStr = addDaysToDateStr(todayStr, -27);
+        else if (period === "custom") {
+          const qFrom = url.searchParams.get("from") || "";
+          const qTo = url.searchParams.get("to") || "";
+          if (/^\d{4}-\d{2}-\d{2}$/.test(qFrom)) fromDateStr = qFrom;
+          if (/^\d{4}-\d{2}-\d{2}$/.test(qTo)) toDateStr = addDaysToDateStr(qTo, 1);
+        }
+        const fromMs = startOfLocalDayUtc(fromDateStr, zone);
+        const toMs = Math.max(fromMs + 3600_000, startOfLocalDayUtc(toDateStr, zone));
+        const todayStartMs = startOfLocalDayUtc(todayStr, zone);
+        const todayEndMs = startOfLocalDayUtc(addDaysToDateStr(todayStr, 1), zone);
+
+        const scope = getRecordAdminScope(actor);
+        const scopedUsers = keys.filter((k) => k.role === "user" && isStudentInAdminScope(k, actor));
+
+        let onlineCount = 0;
+        let activeUsersCount = 0;
+        let firstOk = 0;
+        let firstTotal = 0;
+        let solvedTotal = 0;
+        let totalActiveMs = 0;
+        const struggling = [];
+        const dayBarsMap = new Map();
+        const feed = [];
+
+        // Initialize day bars (up to 28 days)
+        const daysCount = Math.min(31, Math.max(1, Math.round((toMs - fromMs) / 86400_000)));
+        for (let i = 0; i < daysCount; i++) {
+          const ds = addDaysToDateStr(fromDateStr, i);
+          dayBarsMap.set(ds, { date: ds, solved: 0, attempts: 0, activeUsers: 0 });
+        }
+
+        for (const u of scopedUsers) {
+          const entry = ensurePresenceEntry(u.code);
+          const lastSeenMs = entry.lastSeenAt ? Date.parse(entry.lastSeenAt) : 0;
+          const isOnline = controlStore.isUserOnlineByHeartbeat(u.code, nowMs, lastSeenMs);
+          if (isOnline) onlineCount++;
+
+          const uFacts = controlStore.getUserFacts(u.code);
+          const pSum = computeSummaryFromFacts(uFacts, u.code, fromMs, toMs, zone);
+          const hasActivity = pSum.days.length > 0;
+          if (hasActivity) activeUsersCount++;
+          firstOk += pSum.firstCorrect || 0;
+          firstTotal += pSum.denominator || 0;
+          solvedTotal += pSum.newSolved;
+          totalActiveMs += controlStore.getUserActiveMs(u.code, fromMs, toMs);
+
+          for (const ds of pSum.days) {
+            const b = dayBarsMap.get(ds);
+            if (b) b.activeUsers++;
+          }
+          // Count solved per day in window
+          if (period === "today") {
+            // Hourly buckets handled separately below
+          } else {
+            for (const [ds, b] of dayBarsMap.entries()) {
+              const df = startOfLocalDayUtc(ds, zone);
+              const dt = startOfLocalDayUtc(addDaysToDateStr(ds, 1), zone);
+              const dsSum = computeSummaryFromFacts(uFacts, u.code, df, dt, zone);
+              b.solved += dsSum.newSolved;
+              b.attempts += dsSum.denominator;
+            }
+          }
+
+          // Struggling today: >=3 wrong answers on one item today without later success
+          const todayFacts = uFacts
+            .filter((f) => f.at >= todayStartMs && f.at < todayEndMs && f.kind === "answer")
+            .sort((a, b) => a.at - b.at || a.seq - b.seq);
+          const byItem = new Map();
+          for (const f of todayFacts) {
+            const k = `${f.source}|${f.item}`;
+            if (!byItem.has(k)) byItem.set(k, { wrong: 0, solvedLater: false, lastTitle: f.title || f.item, lessonId: f.lessonId, stepIndex: f.stepIndex, source: f.source, item: f.item });
+            const st = byItem.get(k);
+            if (f.ok) st.solvedLater = true;
+            else { st.wrong++; st.solvedLater = false; }
+          }
+          const profile = controlStore.getProfile(u.code, u.label);
+          for (const st of byItem.values()) {
+            if (st.wrong >= 3 && !st.solvedLater) {
+              struggling.push({
+                code: u.code,
+                displayName: profile.displayName,
+                grade: profile.grade,
+                title: st.lastTitle,
+                source: st.source,
+                item: st.item,
+                lessonId: st.lessonId,
+                stepIndex: st.stepIndex,
+                wrongCount: st.wrong,
+              });
+            }
+          }
+
+          for (const f of uFacts.slice(-3)) {
+            feed.push({
+              id: f.id,
+              at: new Date(f.at).toISOString(),
+              code: u.code,
+              displayName: profile.displayName,
+              kind: f.kind,
+              title: f.title || f.item,
+              ok: f.ok,
+            });
+          }
+        }
+
+        let bars = [...dayBarsMap.values()];
+        if (period === "today") {
+          bars = Array.from({ length: 24 }, (_, h) => ({
+            date: `${todayStr} ${String(h).padStart(2, "0")}:00`,
+            label: `${h}`,
+            solved: 0,
+            attempts: 0,
+            activeUsers: 0,
+          }));
+          for (const u of scopedUsers) {
+            const uFacts = controlStore.getUserFacts(u.code);
+            for (const f of uFacts) {
+              if (f.at < todayStartMs || f.at >= todayEndMs || f.kind !== "answer") continue;
+              const h = Number(
+                new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "2-digit", hour12: false }).format(new Date(f.at))
+              ) % 24;
+              if (bars[h]) {
+                bars[h].attempts++;
+                if (f.ok) bars[h].solved++;
+              }
+            }
+          }
+        }
+
+        const aiUsage = getUsageSummary(loadAiUsage(), loadAiConfig());
+        const chatsStore = loadSupportChats();
+        const tickets = controlStore.listTickets(chatsStore, "all");
+        const waitingTickets = tickets.filter((t) => t.status !== "closed").length;
+        const sysHealth = controlStore.getSystemHealth({
+          analyticsEnabled: isAnalyticsEnabled(),
+          calendarEnabled: isCalendarEnabled(),
+          deliveryEnabled: isDeliveryEnabled(),
+        });
+        const adminCal = controlStore.getAdminCalendarEvents(actor, keys);
+        const upcomingEvents = adminCal.filter((e) => e.state === "published" || e.state === "scheduled").length;
+
+        feed.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+
+        sendJson(req, res, 200, {
+          ok: true,
+          serverTime: new Date(nowMs).toISOString(),
+          timezone: zone,
+          period,
+          fromDate: fromDateStr,
+          toDate: addDaysToDateStr(toDateStr, -1),
+          scope,
+          onlineNow: onlineCount,
+          totalStudents: scopedUsers.length,
+          activeStudents: activeUsersCount,
+          solvedTotal,
+          activeMsTotal: totalActiveMs,
+          firstRate: firstTotal ? firstOk / firstTotal : null,
+          firstCorrect: firstOk,
+          firstDenominator: firstTotal,
+          aiTodayRequests: aiUsage.todayRequests,
+          aiTodayPrimary: aiUsage.todayPrimaryRequests,
+          aiTodayFallback: aiUsage.todayFallbackRequests,
+          aiTodayCostCny: aiUsage.todayCostCny,
+          aiEnabled: isAiConfigured(loadAiConfig()),
+          waitingTickets,
+          upcomingEvents,
+          servicesHealthy: sysHealth.services.every((s) => s.status === "ok" || s.status === "no_data"),
+          bars,
+          struggling: struggling.sort((a, b) => b.wrongCount - a.wrongCount).slice(0, 30),
+          recentActions: feed.slice(0, 12),
+        });
+        return;
+      }
+
+      if (pathname === "/api/admin/control/students" && method === "GET") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "viewMonitoring");
+        if (!actor) return;
+
+        const nowMs = Date.now();
+        const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+        const filter = url.searchParams.get("filter") || "all"; // all|online|errors
+        const trackFilter = url.searchParams.get("track") || "all";
+        const sort = url.searchParams.get("sort") || "activity"; // activity|progress|errors
+        const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+        const pageSize = Math.min(100, Math.max(5, Number(url.searchParams.get("pageSize") || 25)));
+        const zone = DEFAULT_TIMEZONE;
+        const todayStr = formatLocalDate(nowMs, zone);
+        const todayStartMs = startOfLocalDayUtc(todayStr, zone);
+
+        const scopedUsers = keys.filter((k) => k.role === "user" && isStudentInAdminScope(k, actor));
+        const rows = [];
+        for (const u of scopedUsers) {
+          const profile = controlStore.getProfile(u.code, u.label);
+          const entry = ensurePresenceEntry(u.code);
+          const lastSeenMs = entry.lastSeenAt ? Date.parse(entry.lastSeenAt) : 0;
+          const isOnline = controlStore.isUserOnlineByHeartbeat(u.code, nowMs, lastSeenMs);
+          const uFacts = controlStore.getUserFacts(u.code);
+          const todaySum = computeSummaryFromFacts(uFacts, u.code, todayStartMs, nowMs + 1000, zone);
+          const accessTracks = Array.isArray(u.access?.allowedTracks) ? u.access.allowedTracks : [];
+          if (trackFilter !== "all" && !accessTracks.includes(trackFilter)) continue;
+          if (filter === "online" && !isOnline) continue;
+          if (filter === "errors" && todaySum.wrong < 3) continue;
+
+          const legacyDetail =
+            Object.values(entry.devices || {}).find((d) => d?.progressDetail)?.progressDetail || null;
+          const totalDoneSteps = legacyDetail
+            ? Object.values(legacyDetail.completedSteps || {}).reduce((acc, a) => acc + (Array.isArray(a) ? a.length : 0), 0)
+            : Number(entry.progressSummary?.completedSteps || 0);
+          const topic = entry.currentActivity || "";
+          if (q) {
+            const hay = `${profile.displayName} ${u.code} ${u.label} ${profile.grade} ${topic}`.toLowerCase();
+            if (!hay.includes(q)) continue;
+          }
+          rows.push({
+            code: u.code,
+            displayName: profile.displayName,
+            label: u.label,
+            grade: profile.grade,
+            target: profile.target,
+            isOnline,
+            lastSeenAt: entry.lastSeenAt || null,
+            currentActivity: topic,
+            todayWrong: todaySum.wrong,
+            todaySolved: todaySum.newSolved,
+            completedSteps: totalDoneSteps,
+            allowedTracks: accessTracks,
+          });
+        }
+
+        if (sort === "progress") {
+          rows.sort((a, b) => b.completedSteps - a.completedSteps);
+        } else if (sort === "errors") {
+          rows.sort((a, b) => b.todayWrong - a.todayWrong || (Date.parse(b.lastSeenAt || "") || 0) - (Date.parse(a.lastSeenAt || "") || 0));
+        } else {
+          rows.sort((a, b) => {
+            if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+            return (Date.parse(b.lastSeenAt || "") || 0) - (Date.parse(a.lastSeenAt || "") || 0);
+          });
+        }
+
+        const total = rows.length;
+        const startIdx = (page - 1) * pageSize;
+        sendJson(req, res, 200, {
+          ok: true,
+          total,
+          page,
+          pageSize,
+          items: rows.slice(startIdx, startIdx + pageSize),
+        });
+        return;
+      }
+
+      if (pathname.startsWith("/api/admin/control/students/") && method === "GET") {
+        ensureFreshContent();
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "viewMonitoring");
+        if (!actor) return;
+
+        const targetCode = decodeURIComponent(pathname.slice("/api/admin/control/students/".length)).trim().toUpperCase();
+        const targetRec = keys.find((k) => k.code === targetCode);
+        if (!targetRec || targetRec.role !== "user" || !isStudentInAdminScope(targetRec, actor)) {
+          sendJson(req, res, 404, { ok: false, error: "Ученик не найден в вашей области доступа" });
+          return;
+        }
+        const entry = ensurePresenceEntry(targetRec.code);
+        const lastSeenMs = entry.lastSeenAt ? Date.parse(entry.lastSeenAt) : 0;
+        const legacyDetail =
+          Object.values(entry.devices || {}).find((d) => d?.progressDetail)?.progressDetail || null;
+        const analytics = controlStore.buildStudentAnalytics(targetRec.code, {
+          displayName: targetRec.label,
+          legacyDetail,
+          realProblemMap,
+          resolveMeta: resolveFactMetadata,
+          resolveSection: (f) => resolveFactMetadata(f.source, f.item).section || "general",
+        });
+        const quota = getUserQuotaSnapshot(targetRec.code, loadAiConfig());
+        controlStore.appendAudit({
+          actorCode: actor.code,
+          actorRole: actor.role,
+          action: "student.view_detail",
+          target: targetRec.code,
+        });
+        sendJson(req, res, 200, {
+          ok: true,
+          student: {
+            code: targetRec.code,
+            label: targetRec.label,
+            isOnline: controlStore.isUserOnlineByHeartbeat(targetRec.code, Date.now(), lastSeenMs),
+            lastSeenAt: entry.lastSeenAt || null,
+            currentActivity: entry.currentActivity || "",
+            access: sanitizeAccessConfig(targetRec.access, targetRec.role),
+            quota,
+            legacyDetail,
+            ...analytics,
+            timeline: controlStore.getUserFacts(targetRec.code).slice(-40).reverse(),
+          },
+        });
+        return;
+      }
+
+      if (pathname === "/api/admin/control/tickets" && method === "GET") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "support");
+        if (!actor) return;
+        const statusFilter = url.searchParams.get("status") || "all";
+        const chatsStore = loadSupportChats();
+        const tickets = controlStore.listTickets(chatsStore, statusFilter);
+        sendJson(req, res, 200, { ok: true, tickets });
+        return;
+      }
+
+      if (pathname.startsWith("/api/admin/control/tickets/") && pathname.endsWith("/reply") && method === "POST") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "support");
+        if (!actor) return;
+        const targetCode = decodeURIComponent(
+          pathname.slice("/api/admin/control/tickets/".length, pathname.length - "/reply".length)
+        ).trim().toUpperCase();
+        const body = await readJsonBody(req);
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        const replyId = typeof body.replyId === "string" ? body.replyId.trim().slice(0, 80) : "";
+        if (text.length < 1 || text.length > 3000) {
+          sendJson(req, res, 400, { ok: false, error: "Ответ должен содержать от 1 до 3000 символов" });
+          return;
+        }
+        if (replyId && controlStore.hasTicketReplyId(targetCode, replyId)) {
+          sendJson(req, res, 200, { ok: true, deduped: true });
+          return;
+        }
+        const chats = loadSupportChats();
+        const thread = chats[targetCode];
+        if (!thread) {
+          sendJson(req, res, 404, { ok: false, error: "Обращение не найдено" });
+          return;
+        }
+        const nowIso = new Date().toISOString();
+        const messages = Array.isArray(thread.messages) ? [...thread.messages] : [];
+        const latestUserMsg = [...messages].reverse().find((m) => m.sender === "user");
+        messages.push({
+          id: `msg-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+          ...(replyId ? { clientMsgId: replyId } : {}),
+          sender: "admin",
+          senderName: actor.label || "Администратор",
+          text,
+          scopeKey: latestUserMsg?.scopeKey || "general",
+          ...(latestUserMsg?.context ? { context: latestUserMsg.context } : {}),
+          at: nowIso,
+        });
+        chats[targetCode] = {
+          ...thread,
+          updatedAt: nowIso,
+          unreadByAdmin: 0,
+          unreadByUser: Number(thread.unreadByUser || 0) + 1,
+          messages: messages.slice(-600),
+        };
+        saveSupportChats(chats);
+        controlStore.recordTicketReplyId(targetCode, replyId || `r-${Date.now()}`);
+        controlStore.appendAudit({ actorCode: actor.code, actorRole: actor.role, action: "ticket.reply", target: targetCode });
+        sendJson(req, res, 200, { ok: true, thread: chats[targetCode] });
+        return;
+      }
+
+      if (pathname.startsWith("/api/admin/control/tickets/") && method === "PATCH") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "support");
+        if (!actor) return;
+        const targetCode = decodeURIComponent(pathname.slice("/api/admin/control/tickets/".length)).trim().toUpperCase();
+        const body = await readJsonBody(req);
+        const r = controlStore.updateTicket(actor, targetCode, body);
+        sendJson(req, res, r.ok ? 200 : r.status || 400, r);
+        return;
+      }
+
+      if (pathname === "/api/admin/control/system" && method === "GET") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "manageOps");
+        if (!actor) return;
+        const health = controlStore.getSystemHealth({
+          analyticsEnabled: isAnalyticsEnabled(),
+          calendarEnabled: isCalendarEnabled(),
+          deliveryEnabled: isDeliveryEnabled(),
+        });
+        sendJson(req, res, 200, { ok: true, ...health, curriculumVersion, realVersion });
+        return;
+      }
+
+      if (pathname === "/api/admin/control/system/test-fault" && method === "POST") {
+        if (process.env.VALENT_ALLOW_TEST_FAULT !== "1") {
+          sendJson(req, res, 404, { ok: false, error: "Not available" });
+          return;
+        }
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "manageOps");
+        if (!actor) return;
+        const body = await readJsonBody(req);
+        const ok = controlStore.setTestFault(body.bucket, body);
+        sendJson(req, res, ok ? 200 : 400, { ok });
         return;
       }
 

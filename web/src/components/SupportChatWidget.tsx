@@ -1,6 +1,7 @@
 import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Send, UserCheck, X, Zap } from "lucide-react";
 import { buildChatScopeKey, fetchMyChat, markMyChatRead, sendMyChatMessage } from "../api";
+import { useTaskUi } from "../taskUi/TaskUiContext";
 import { AuthSession, ChatContextMeta, ChatMessage, ChatQuotaInfo } from "../types";
 import { ChatRichText } from "./ChatRichText";
 
@@ -10,6 +11,7 @@ export interface SupportChatWidgetProps {
   contextMeta?: ChatContextMeta;
   unreadCount: number;
   insideModal?: boolean;
+  embedded?: boolean;
   open?: boolean;
   hideFab?: boolean;
   onOpenChange?: (nextOpen: boolean) => void;
@@ -97,6 +99,7 @@ export function SupportChatWidget({
   contextMeta,
   unreadCount,
   insideModal,
+  embedded = false,
   open: controlledOpen,
   hideFab,
   onOpenChange,
@@ -123,8 +126,10 @@ export function SupportChatWidget({
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  const { chatDraftsRef: draftsByScopeRef } = useTaskUi();
   const listRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const embeddedInputRef = useRef<HTMLInputElement | null>(null);
   const onUnreadChangeRef = useRef(onUnreadChange);
   onUnreadChangeRef.current = onUnreadChange;
 
@@ -140,7 +145,16 @@ export function SupportChatWidget({
     setMessages([]);
     setError(null);
     setEscalateNext(false);
-  }, [scopeKey]);
+    setDraft(draftsByScopeRef.current[scopeKey] ?? "");
+  }, [scopeKey, draftsByScopeRef]);
+
+  const updateDraft = useCallback(
+    (val: string) => {
+      draftsByScopeRef.current[scopeKey] = val;
+      setDraft(val);
+    },
+    [scopeKey, draftsByScopeRef]
+  );
 
   const loadChat = useCallback(
     async (silent = false) => {
@@ -206,9 +220,9 @@ export function SupportChatWidget({
     };
   }, [open, session.code, loadChat]);
 
-  // Close on Escape
+  // Close on Escape (only for standalone overlay; embedded mode uses TaskToolsPane escape stack)
   useEffect(() => {
-    if (!open) return;
+    if (!open || embedded) return;
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpen(false);
@@ -216,7 +230,7 @@ export function SupportChatWidget({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, setOpen]);
+  }, [open, embedded, setOpen]);
 
   // Auto-scroll to bottom on open, new messages, or typing indicator
   useEffect(() => {
@@ -255,11 +269,13 @@ export function SupportChatWidget({
 
     // Optimistic 0ms update
     setMessages((prev) => [...prev, optMsg]);
+    draftsByScopeRef.current[sentScope] = "";
     setDraft("");
     setEscalateNext(false);
     setError(null);
     setSending(true);
     textareaRef.current?.focus();
+    embeddedInputRef.current?.focus();
 
     try {
       const res = await sendMyChatMessage(
@@ -268,11 +284,13 @@ export function SupportChatWidget({
         trimmedContext || undefined,
         useEscalate,
         contextMeta,
-        "current"
+        "current",
+        optId
       );
       if (activeScopeRef.current !== sentScope) return;
       if (!res.ok) {
         setMessages((prev) => prev.filter((m) => m.id !== optId));
+        draftsByScopeRef.current[sentScope] = prevDraft;
         setDraft(prevDraft);
         setEscalateNext(useEscalate);
         setError(res.error || "Не удалось отправить сообщение");
@@ -289,11 +307,14 @@ export function SupportChatWidget({
     } catch (err) {
       if (activeScopeRef.current !== sentScope) return;
       setMessages((prev) => prev.filter((m) => m.id !== optId));
+      draftsByScopeRef.current[sentScope] = prevDraft;
       setDraft(prevDraft);
       setEscalateNext(useEscalate);
       setError(err instanceof Error ? err.message : "Не удалось отправить сообщение");
     } finally {
-      setSending(false);
+      if (activeScopeRef.current === sentScope) {
+        setSending(false);
+      }
     }
   }, [
     draft,
@@ -323,6 +344,150 @@ export function SupportChatWidget({
       : isAdminSession
       ? "Включите ИИ в «Админ → Чат» для ответов нейросети"
       : "Первоадмин отвечает лично";
+
+  if (embedded) {
+    const pct = quota ? Math.max(0, Math.min(100, quota.remainingPct)) : null;
+    const batteryLabel = isAdminSession
+      ? "Безлимит (админ)"
+      : mode === "deepseek"
+      ? pct === null
+        ? "—"
+        : `${pct}%`
+      : "Личный чат";
+    const fillWidth = isAdminSession ? 100 : pct ?? 0;
+    const isLow = !isAdminSession && pct !== null && pct < 21;
+
+    return (
+      <div className="vt-chat" data-testid="vt-embedded-chat">
+        {mode === "deepseek" && (
+          <div className="vt-battery-row" data-testid="vt-chat-battery">
+            <span className={`vt-cell ${isLow ? "is-low" : ""}`} aria-hidden="true">
+              <i style={{ width: `${fillWidth}%` }} />
+            </span>
+            <b>{batteryLabel}</b>
+            <span>{quotaExhausted ? "Заряд исчерпан" : "Заряд на сегодня"}</span>
+          </div>
+        )}
+
+        <div className="vt-chat-summary">
+          <span>{trimmedContext || "Текущее задание"}</span>
+          {!isAdminSession && (
+            <button
+              type="button"
+              className={`vt-chat-escalate ${escalateNext ? "is-active" : ""}`}
+              data-testid="vt-chat-escalate-btn"
+              onClick={() => setEscalateNext((v) => !v)}
+            >
+              {escalateNext ? "Отправится админу" : "Позвать админа"}
+            </button>
+          )}
+        </div>
+
+        <div className="vt-chat-log" ref={listRef} data-testid="vt-chat-log">
+          {loading && messages.length === 0 ? (
+            <div className="vt-bubble">Загрузка сообщений…</div>
+          ) : messages.length === 0 ? (
+            <div className="vt-bubble">
+              {mode === "deepseek"
+                ? "Отдельный чат для этого задания — ИИ видит текущее условие. С чего начнём?"
+                : "Отдельный чат для этого задания — первоадмин ответит прямо здесь."}
+            </div>
+          ) : (
+            messages.map((m, idx) => {
+              const isUser = m.sender === "user";
+              return (
+                <div
+                  key={m.id || `msg-${idx}`}
+                  className={`vt-bubble ${isUser ? "is-user" : ""} ${
+                    m.id.startsWith("opt-") ? "is-pending" : ""
+                  }`}
+                >
+                  <ChatRichText text={m.text} />
+                </div>
+              );
+            })
+          )}
+          {sending && mode === "deepseek" && !escalateNext && !quotaExhausted && (
+            <div className="vt-bubble">ИИ-наставник печатает…</div>
+          )}
+        </div>
+
+        {error && (
+          <div className="vt-chat-err" role="alert" data-testid="vt-chat-error">
+            <span>{error}</span>
+            <button type="button" className="vt-chat-escalate" onClick={() => void loadChat(false)}>
+              Повторить
+            </button>
+          </div>
+        )}
+
+        <div className="vt-chat-suggest">
+          <button
+            type="button"
+            onClick={() => {
+              updateDraft("Дай намёк, с чего начать");
+              embeddedInputRef.current?.focus();
+            }}
+          >
+            Дай намёк
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              updateDraft("Объясни формулу или реакцию в условии");
+              embeddedInputRef.current?.focus();
+            }}
+          >
+            Объясни формулу
+          </button>
+        </div>
+
+        <form
+          className="vt-chat-entry"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleSend();
+          }}
+        >
+          <input
+            ref={embeddedInputRef}
+            type="text"
+            aria-label="Сообщение"
+            data-testid="vt-chat-input"
+            maxLength={maxChars}
+            placeholder={
+              escalateNext
+                ? "Вопрос первоадмину…"
+                : quotaExhausted
+                ? "Дневной заряд ИИ исчерпан"
+                : "Напиши вопрос…"
+            }
+            value={draft}
+            onChange={(e) => {
+              updateDraft(e.target.value);
+              if (error) setError(null);
+            }}
+          />
+          <button
+            type="submit"
+            className="vt-chat-send"
+            aria-label="Отправить"
+            data-testid="vt-chat-send-btn"
+            disabled={sending || !draft.trim() || (!escalateNext && quotaExhausted)}
+          >
+            <Send size={18} strokeWidth={2.4} />
+          </button>
+        </form>
+
+        <div className="vt-chat-summary">
+          <span>{mode === "deepseek" ? "Ответы ИИ по текущей задаче" : "Прямой чат с админом"}</span>
+          <span data-testid="vt-chat-counter">
+            {draft.length}/{maxChars}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -475,7 +640,7 @@ export function SupportChatWidget({
                   }
                   value={draft}
                   onChange={(e) => {
-                    setDraft(e.target.value);
+                    updateDraft(e.target.value);
                     if (error) setError(null);
                   }}
                   onKeyDown={handleKeyDown}

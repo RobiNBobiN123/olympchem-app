@@ -8,6 +8,8 @@ import "./pathKit/themes.css";
 import "./pathKit/scene.css";
 import "./styles/path-v6.css";
 import "./styles/bank-lab.css";
+import "./styles/task-v4.css";
+import "./styles/control-ui.css";
 import { App } from "./App";
 import { applyThemeMode, loadThemeMode } from "./theme";
 

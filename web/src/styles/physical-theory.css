@@ -445,6 +445,11 @@ html[data-theme="dark"] .phys-table-card {
   border-color: var(--border);
 }
 
+html[data-theme="dark"] .phys-var-card {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: #2f435a;
+}
+
 html[data-theme="dark"] .phys-example-pill,
 html[data-theme="dark"] .phys-example-given,
 html[data-theme="dark"] .phys-example-toggle,

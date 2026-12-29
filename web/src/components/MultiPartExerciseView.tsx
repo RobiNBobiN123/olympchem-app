@@ -1,4 +1,5 @@
-import { Check, X } from "lucide-react";
+import { Check, Maximize2, X } from "lucide-react";
+import { useTaskUi } from "../taskUi/TaskUiContext";
 import { MultiPartItem } from "../types";
 import { normalizeFormula } from "./ChainExerciseView";
 import { ChemRichText } from "./ChemRichText";
@@ -83,6 +84,7 @@ export function MultiPartExerciseView({
   values,
   onChange,
 }: MultiPartExerciseViewProps) {
+  const { taskUiV4, openMoleculeZoom } = useTaskUi();
   const isLocked = locked ?? checked;
   const evalRes = checked ? evaluateMultiPart(parts, checkedValues ?? values) : null;
 
@@ -142,7 +144,7 @@ export function MultiPartExerciseView({
                   } else if (oIdx === val) {
                     cls += " is-selected";
                   }
-                  return (
+                  const optBtn = (
                     <button
                       key={oIdx}
                       type="button"
@@ -153,7 +155,9 @@ export function MultiPartExerciseView({
                     >
                       {hasSmilesGrid ? (
                         <div className="quiz-opt-smile-inner">
-                          {smiles && <MoleculeSvg smiles={smiles} width={132} height={88} compact />}
+                          {smiles && (
+                            <MoleculeSvg smiles={smiles} width={132} height={88} compact disableZoom />
+                          )}
                           <span className="quiz-opt-text">
                             <ChemRichText text={opt} />
                           </span>
@@ -167,6 +171,23 @@ export function MultiPartExerciseView({
                       )}
                     </button>
                   );
+                  if (taskUiV4 && hasSmilesGrid && smiles) {
+                    return (
+                      <div key={oIdx} className="vt-smile-opt-wrap">
+                        {optBtn}
+                        <button
+                          type="button"
+                          className="vt-mol-zoom-btn"
+                          aria-label={`Увеличить вариант ${oIdx + 1}`}
+                          data-testid={`multipart-opt-zoom-${pIdx}-${oIdx}`}
+                          onClick={() => openMoleculeZoom({ smiles, name: opt })}
+                        >
+                          <Maximize2 size={13} />
+                        </button>
+                      </div>
+                    );
+                  }
+                  return optBtn;
                 })}
               </div>
             )}

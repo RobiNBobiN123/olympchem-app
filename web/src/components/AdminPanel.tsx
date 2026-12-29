@@ -35,6 +35,8 @@ import { KeyManager } from "./KeyManager";
 import { ModuleEditor } from "./ModuleEditor";
 import { INORGANIC_GROUPS } from "./ProblemBank";
 import { StudentMonitor } from "./StudentMonitor";
+import { AdminControlTab, AdminControlView, LegacyToolTab } from "../control/AdminControlView";
+import { getControlFlags } from "../control/flags";
 
 interface AdminPanelProps {
   session: AuthSession;
@@ -49,6 +51,7 @@ interface AdminPanelProps {
   onUpdateCurriculum: (next: CurriculumDataset) => void;
   onSaveCourse: () => Promise<void>;
   onPreviewLesson: (lesson: Lesson, stepIndex?: number) => void;
+  onReturnToApp?: () => void;
 }
 
 function MiniStepIcon({ icon }: { icon: LessonStep["icon"] }) {
@@ -109,7 +112,11 @@ export function AdminPanel({
   onUpdateCurriculum,
   onSaveCourse,
   onPreviewLesson,
+  onReturnToApp,
 }: AdminPanelProps) {
+  const flags = getControlFlags();
+  const [controlTab, setControlTab] = useState<AdminControlTab>("overview");
+  const [activeLegacyTool, setActiveLegacyTool] = useState<LegacyToolTab | null>(null);
   const [subTab, setSubTab] = useState<"monitor" | "courses" | "bank" | "keys" | "chats">("courses");
   const [monitorKeyFilter, setMonitorKeyFilter] = useState<string>("");
   const [chatThreadFilter, setChatThreadFilter] = useState<string>("");
@@ -315,7 +322,7 @@ export function AdminPanel({
     }
   };
 
-  return (
+  const legacyStudioNode = (
     <div className="admin-panel" data-testid="admin-panel">
       <div className="admin-top-card">
         <div className="admin-top-row">
@@ -857,4 +864,27 @@ export function AdminPanel({
       )}
     </div>
   );
+
+  if (flags.adminV2) {
+    return (
+      <AdminControlView
+        session={session}
+        curriculum={curriculum}
+        unreadAdminChats={unreadAdminChats ?? 0}
+        activeTab={controlTab}
+        onChangeTab={setControlTab}
+        onReturnToApp={() => onReturnToApp?.()}
+        onPreviewLesson={onPreviewLesson}
+        activeLegacyTool={activeLegacyTool}
+        onOpenLegacyTool={(tool) => {
+          setSubTab(tool);
+          setActiveLegacyTool(tool);
+        }}
+        onCloseLegacyTool={() => setActiveLegacyTool(null)}
+        legacyToolNode={legacyStudioNode}
+      />
+    );
+  }
+
+  return legacyStudioNode;
 }

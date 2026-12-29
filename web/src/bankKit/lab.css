@@ -186,9 +186,15 @@ button:focus-visible {
 .sample.full .count {
   color: var(--ohb-done, #187057);
 }
+.sample.isTube .apparatus {
+  transform: translateY(-6.5%);
+}
 @media (hover: hover) and (pointer: fine) {
   .sample:hover .apparatus {
     transform: translateY(-4%);
+  }
+  .sample.isTube:hover .apparatus {
+    transform: translateY(-10.5%);
   }
   .sample:hover .sampleName {
     color: var(--label-accent, var(--accent));
@@ -197,16 +203,24 @@ button:focus-visible {
     transform: scaleX(0.88);
     opacity: 0.68;
   }
+  .rack .sample:hover .contact {
+    transform: translateY(-6.5%) scaleX(0.88);
+    opacity: 0.52;
+  }
 }
 .sample.chosen .apparatus {
   transform: translateY(-9%);
 }
 .sample.chosen.isTube .apparatus {
-  transform: translateY(-15%);
+  transform: translateY(-16%);
 }
 .sample.chosen .contact {
   transform: scaleX(0.7);
   opacity: 0.58;
+}
+.rack .sample.chosen .contact {
+  transform: translateY(-6.5%) scaleX(0.7);
+  opacity: 0.42;
 }
 .sample.chosen :is(.sampleName, .count) {
   color: var(--label-accent, var(--accent));
@@ -215,8 +229,14 @@ button:focus-visible {
   transform: translateY(1px) scale(0.964);
   transition: transform 0.095s;
 }
+.sample.isTube:active .apparatus {
+  transform: translateY(-5.5%) scale(0.964);
+}
 .sample.chosen:active .apparatus {
   transform: translateY(-5%) scale(0.968);
+}
+.sample.chosen.isTube:active .apparatus {
+  transform: translateY(-12%) scale(0.968);
 }
 
 /* Штатив */
@@ -233,7 +253,7 @@ button:focus-visible {
 .stand b {
   position: absolute;
   top: 50%;
-  bottom: 9%;
+  bottom: 8%;
   width: calc(var(--h) * 0.105);
   background: var(--ohb-rack-post, #c9d1ef);
   border: 2px solid var(--edgeRack);
@@ -270,7 +290,7 @@ button:focus-visible {
   top: 48%;
 }
 .stand span {
-  top: 83%;
+  top: 84%;
   box-shadow:
     inset 0 2px 0 var(--ohb-rack-hi, #fafaff),
     inset 0 -2px var(--ohb-rack-sh, #b0b9e2),
@@ -289,6 +309,7 @@ button:focus-visible {
   right: 2.1%;
   top: calc(var(--h) * 0.549);
   height: calc(var(--h) * 0.059);
+  z-index: 2;
   border: 1.7px solid var(--ohb-rack-edge, #8996c3);
   border-radius: 4px;
   background: var(--ohb-rack-rail, #c4cdef);
@@ -296,10 +317,12 @@ button:focus-visible {
 }
 .rack .contact {
   opacity: 0.55;
+  transform: translateY(-6.5%);
 }
 .isTube .chosenTick {
   right: 1%;
   top: 3%;
+  z-index: 3;
 }
 .sample:focus-visible {
   outline-offset: -1px;
