@@ -114,8 +114,10 @@ export function buildEventIcs(ev, opts = {}) {
   ];
 
   if (ev.allDay) {
-    const dateCompact = String(ev.localDate || "").replace(/-/g, "");
-    const endCompact = String(nextDateStr(ev.localDate || "")).replace(/-/g, "");
+    const startDate = String(ev.startDate || ev.localDate || "");
+    const endDate = String(ev.endDateInclusive || ev.localDate || startDate);
+    const dateCompact = startDate.replace(/-/g, "");
+    const endCompact = String(nextDateStr(endDate)).replace(/-/g, "");
     lines.push(`DTSTART;VALUE=DATE:${dateCompact}`);
     lines.push(`DTEND;VALUE=DATE:${endCompact}`);
   } else {

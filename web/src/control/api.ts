@@ -2,9 +2,12 @@ import { resolveApiUrl } from "../api";
 import { getOrCreateDeviceId } from "../storage";
 import {
   ControlCabinetPayload,
+  ControlCalendarConflict,
   ControlCalendarEvent,
+  ControlImportBatch,
   ControlOverviewPayload,
   ControlProfile,
+  ControlScheduleMeta,
   ControlStudentDetailPayload,
   ControlStudentsPayload,
   ControlSystemHealthPayload,
@@ -181,6 +184,7 @@ export async function fetchCalendarEvents(code: string, signal?: AbortSignal): P
   notifications: ControlCabinetPayload["calendar"]["notifications"];
   unreadNotifications: number;
   timezone: string;
+  scheduleMeta?: ControlScheduleMeta | null;
 }> {
   return ctrlFetch(`/api/calendar/events`, code, { signal });
 }
@@ -290,8 +294,85 @@ export async function fetchAdminStudentDetail(
 export async function fetchAdminCalendarEvents(
   code: string,
   signal?: AbortSignal
-): Promise<{ ok: true; events: ControlCalendarEvent[]; scope: { schoolId: string; allSchool?: boolean; allowedGrades: string[]; allowedTracks: string[] } }> {
+): Promise<{
+  ok: true;
+  events: ControlCalendarEvent[];
+  scope: { schoolId: string; allSchool?: boolean; allowedGrades: string[]; allowedTracks: string[] };
+  scheduleMeta?: ControlScheduleMeta | null;
+  importLog?: ControlImportBatch[];
+  conflicts?: ControlCalendarConflict[];
+}> {
   return ctrlFetch(`/api/admin/calendar/events`, code, { signal });
+}
+
+export interface CalendarImportPlanResult {
+  ok: true;
+  dryRun: boolean;
+  batchId: string | null;
+  season: string;
+  asOf: string;
+  todayStr: string;
+  summary: ControlImportBatch["summary"];
+  items: Array<{
+    change: "insert" | "link" | "skip" | "update" | "conflict" | "ambiguous";
+    externalId: string;
+    eventId?: string;
+    title: string;
+    mode: string;
+    conflictingKeys?: string[];
+  }>;
+}
+
+export async function previewAdminCalendarImport(
+  code: string,
+  pkg?: unknown,
+  todayStr?: string
+): Promise<CalendarImportPlanResult> {
+  return ctrlFetch(`/api/admin/calendar/import/preview`, code, {
+    method: "POST",
+    body: JSON.stringify({ ...(pkg !== undefined ? { package: pkg } : {}), ...(todayStr ? { todayStr } : {}) }),
+  });
+}
+
+export async function applyAdminCalendarImport(
+  code: string,
+  pkg?: unknown,
+  todayStr?: string
+): Promise<CalendarImportPlanResult> {
+  return ctrlFetch(`/api/admin/calendar/import/apply`, code, {
+    method: "POST",
+    body: JSON.stringify({ ...(pkg !== undefined ? { package: pkg } : {}), ...(todayStr ? { todayStr } : {}) }),
+  });
+}
+
+export async function rollbackAdminCalendarBatch(
+  code: string,
+  batchId: string
+): Promise<{ ok: true; batchId: string; removed: number; restored: number; keptManual: number }> {
+  return ctrlFetch(`/api/admin/calendar/import/rollback`, code, {
+    method: "POST",
+    body: JSON.stringify({ batchId }),
+  });
+}
+
+export async function resolveAdminCalendarConflict(
+  code: string,
+  eventId: string,
+  resolution: "keep_manual" | "accept_incoming"
+): Promise<{ ok: true }> {
+  return ctrlFetch(`/api/admin/calendar/conflicts/${encodeURIComponent(eventId)}/resolve`, code, {
+    method: "POST",
+    body: JSON.stringify({ resolution }),
+  });
+}
+
+export async function checkAdminSheetsSync(
+  code: string
+): Promise<{ ok: boolean; disabled?: boolean; message?: string; error?: string }> {
+  return ctrlFetch(`/api/admin/calendar/sheets/check`, code, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
 }
 
 export async function createAdminCalendarEvent(

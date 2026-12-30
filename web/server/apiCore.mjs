@@ -17,6 +17,7 @@ import {
   sanitizePermissionsInput,
   startOfLocalDayUtc,
 } from "./controlStore.mjs";
+import { checkGoogleSheetsChemistry } from "./calendarImport.mjs";
 import { buildEventIcs } from "./ics.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -612,6 +613,10 @@ function loadPresenceStore() {
 }
 
 const controlStore = createControlStore(DATA_STORE_DIR);
+const BUILT_IN_CALENDAR_PATH = path.join(__dirname, "data", "olymp_calendar_2627.json");
+if (process.env.VALENT_AUTO_IMPORT_CALENDAR !== "0") {
+  controlStore.ensureSeededCalendarMigration(BUILT_IN_CALENDAR_PATH);
+}
 
 const isAnalyticsEnabled = () => process.env.VALENT_ANALYTICS_ENABLED !== "0";
 const isCalendarEnabled = () => process.env.VALENT_CALENDAR_ENABLED !== "0";
@@ -4314,7 +4319,97 @@ export function createApiMiddleware() {
         const actor = requirePerm(req, res, keys, "publishCalendar");
         if (!actor) return;
         const events = controlStore.getAdminCalendarEvents(actor, keys);
-        sendJson(req, res, 200, { ok: true, events, scope: getRecordAdminScope(actor) });
+        const metaInfo = controlStore.getAdminCalendarMeta();
+        sendJson(req, res, 200, { ok: true, events, scope: getRecordAdminScope(actor), ...metaInfo });
+        return;
+      }
+
+      if (pathname === "/api/admin/calendar/import/preview" && method === "POST") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "publishCalendar");
+        if (!actor) return;
+        if (!getRecordAdminScope(actor).allSchool) {
+          sendJson(req, res, 403, { ok: false, error: "Импорт общего расписания доступен только администраторам всей школы" });
+          return;
+        }
+        const body = await readJsonBody(req).catch(() => ({}));
+        let pkg = body.package;
+        if (!pkg) {
+          if (!fs.existsSync(BUILT_IN_CALENDAR_PATH)) {
+            sendJson(req, res, 404, { ok: false, error: "Встроенный пакет расписания не найден" });
+            return;
+          }
+          pkg = JSON.parse(fs.readFileSync(BUILT_IN_CALENDAR_PATH, "utf8"));
+        }
+        const r = controlStore.previewCalendarImport(pkg, { todayStr: body.todayStr });
+        sendJson(req, res, r.ok ? 200 : 400, r);
+        return;
+      }
+
+      if (pathname === "/api/admin/calendar/import/apply" && method === "POST") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "publishCalendar");
+        if (!actor) return;
+        if (!getRecordAdminScope(actor).allSchool) {
+          sendJson(req, res, 403, { ok: false, error: "Импорт общего расписания доступен только администраторам всей школы" });
+          return;
+        }
+        const body = await readJsonBody(req).catch(() => ({}));
+        let pkg = body.package;
+        if (!pkg) {
+          if (!fs.existsSync(BUILT_IN_CALENDAR_PATH)) {
+            sendJson(req, res, 404, { ok: false, error: "Встроенный пакет расписания не найден" });
+            return;
+          }
+          pkg = JSON.parse(fs.readFileSync(BUILT_IN_CALENDAR_PATH, "utf8"));
+        }
+        const r = controlStore.applyCalendarImport(pkg, {
+          actor,
+          todayStr: body.todayStr,
+          dryRun: false,
+        });
+        sendJson(req, res, r.ok ? 200 : 400, r);
+        return;
+      }
+
+      if (pathname === "/api/admin/calendar/import/rollback" && method === "POST") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "publishCalendar");
+        if (!actor) return;
+        if (!getRecordAdminScope(actor).allSchool) {
+          sendJson(req, res, 403, { ok: false, error: "Откат импорта доступен только администраторам всей школы" });
+          return;
+        }
+        const body = await readJsonBody(req).catch(() => ({}));
+        const r = controlStore.rollbackCalendarBatch(String(body.batchId || ""), actor.label || actor.code);
+        sendJson(req, res, r.ok ? 200 : r.status || 400, r);
+        return;
+      }
+
+      if (pathname.startsWith("/api/admin/calendar/conflicts/") && pathname.endsWith("/resolve") && method === "POST") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "publishCalendar");
+        if (!actor) return;
+        if (!getRecordAdminScope(actor).allSchool) {
+          sendJson(req, res, 403, { ok: false, error: "Разрешение конфликтов доступно только администраторам всей школы" });
+          return;
+        }
+        const evId = decodeURIComponent(
+          pathname.slice("/api/admin/calendar/conflicts/".length, pathname.length - "/resolve".length)
+        );
+        const body = await readJsonBody(req).catch(() => ({}));
+        const resChoice = body.resolution === "accept_incoming" ? "accept_incoming" : "keep_manual";
+        const r = controlStore.resolveCalendarConflict(actor, evId, resChoice);
+        sendJson(req, res, r.ok ? 200 : r.status || 400, r);
+        return;
+      }
+
+      if (pathname === "/api/admin/calendar/sheets/check" && method === "POST") {
+        const keys = loadKeysStore();
+        const actor = requirePerm(req, res, keys, "publishCalendar");
+        if (!actor) return;
+        const out = await checkGoogleSheetsChemistry();
+        sendJson(req, res, 200, out);
         return;
       }
 

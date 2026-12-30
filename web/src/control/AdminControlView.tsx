@@ -11,6 +11,7 @@ import {
   Copy,
   DatabaseZap,
   ExternalLink,
+  FileSpreadsheet,
   KeyRound,
   LayoutGrid,
   Library,
@@ -18,18 +19,23 @@ import {
   PencilLine,
   Plus,
   RefreshCw,
+  RotateCcw,
   Send,
   Settings,
   Shield,
   Table2,
   Trophy,
+  Upload,
   Users,
   X,
 } from "lucide-react";
 import {
   AuthSession,
+  ControlCalendarConflict,
   ControlCalendarEvent,
+  ControlImportBatch,
   ControlOverviewPayload,
+  ControlScheduleMeta,
   ControlStudentDetailPayload,
   ControlStudentRow,
   ControlSystemHealthPayload,
@@ -39,6 +45,9 @@ import {
 } from "../types";
 import {
   actionAdminCalendarEvent,
+  applyAdminCalendarImport,
+  CalendarImportPlanResult,
+  checkAdminSheetsSync,
   ControlApiError,
   createAdminCalendarEvent,
   fetchAdminCalendarEvents,
@@ -47,7 +56,10 @@ import {
   fetchAdminStudents,
   fetchAdminSystemHealth,
   fetchAdminTickets,
+  previewAdminCalendarImport,
   replyAdminTicket,
+  resolveAdminCalendarConflict,
+  rollbackAdminCalendarBatch,
   updateAdminCalendarEvent,
   updateAdminTicket,
 } from "./api";
@@ -158,13 +170,21 @@ export function AdminControlView({
   const [stDetailLoading, setStDetailLoading] = useState(false);
 
   // Events state
-  const [evFilter, setEvFilter] = useState<"upcoming" | "draft" | "scheduled" | "published" | "archived">("upcoming");
+  const [evFilter, setEvFilter] = useState<"upcoming" | "review" | "draft" | "scheduled" | "published" | "archived">("upcoming");
   const [adminEvents, setAdminEvents] = useState<ControlCalendarEvent[]>([]);
   const [evScope, setEvScope] = useState<{ allSchool?: boolean; allowedGrades: string[]; allowedTracks: string[] }>({
     allSchool: true,
     allowedGrades: ALL_GRADES,
     allowedTracks: ALL_TRACKS.map((t) => t.id),
   });
+  const [scheduleMeta, setScheduleMeta] = useState<ControlScheduleMeta | null>(null);
+  const [importLog, setImportLog] = useState<ControlImportBatch[]>([]);
+  const [conflicts, setConflicts] = useState<ControlCalendarConflict[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importPlan, setImportPlan] = useState<CalendarImportPlanResult | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importMsg, setImportMsg] = useState<{ kind: "ok" | "warn" | "err"; text: string } | null>(null);
+  const [uploadedPkg, setUploadedPkg] = useState<{ name: string; data: unknown } | null>(null);
   const [evLoading, setEvLoading] = useState(false);
   const [evError, setEvError] = useState<string | null>(null);
   const [evEditor, setEvEditor] = useState<{ mode: "new" | "edit"; target?: ControlCalendarEvent } | null>(null);
@@ -270,6 +290,9 @@ export function AdminControlView({
       const res = await fetchAdminCalendarEvents(session.code);
       setAdminEvents(res.events);
       setEvScope(res.scope);
+      setScheduleMeta(res.scheduleMeta || null);
+      setImportLog(Array.isArray(res.importLog) ? res.importLog : []);
+      setConflicts(Array.isArray(res.conflicts) ? res.conflicts : []);
     } catch (err) {
       setEvError(err instanceof Error ? err.message : "Ошибка загрузки событий");
     } finally {
@@ -497,10 +520,118 @@ export function AdminControlView({
     }
   };
 
+  const handleImportFile = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      setUploadedPkg({ name: file.name, data: parsed });
+      setImportPlan(null);
+      setImportMsg({ kind: "ok", text: `Загружен файл «${file.name}». Нажмите «Проверить (Dry-run)» для предпросмотра.` });
+    } catch {
+      setImportMsg({ kind: "err", text: "Не удалось прочитать JSON-файл: проверьте синтаксис." });
+    }
+  };
+
+  const handlePreviewImport = async () => {
+    setImportBusy(true);
+    setImportMsg(null);
+    try {
+      const plan = await previewAdminCalendarImport(session.code, uploadedPkg?.data);
+      setImportPlan(plan);
+      setImportMsg({
+        kind: plan.summary.conflict > 0 || plan.summary.ambiguous > 0 ? "warn" : "ok",
+        text: `Dry-run завершён (без записи): +${plan.summary.insert} новых, ${plan.summary.link} связаны, ${plan.summary.update} обновятся, ${plan.summary.skip} без изменений, ${plan.summary.conflict} конфликтов.`,
+      });
+    } catch (err) {
+      setImportMsg({ kind: "err", text: err instanceof Error ? err.message : "Ошибка предпросмотра импорта" });
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const handleApplyImport = async () => {
+    const label = uploadedPkg ? `«${uploadedPkg.name}»` : "встроенный пакет 2026/27";
+    if (!window.confirm(`Применить импорт (${label}) в общий календарь? Массовые уведомления не отправляются.`)) return;
+    setImportBusy(true);
+    setImportMsg(null);
+    try {
+      const res = await applyAdminCalendarImport(session.code, uploadedPkg?.data);
+      setImportPlan(res);
+      setImportMsg({
+        kind: res.summary.conflict > 0 ? "warn" : "ok",
+        text: `Импорт применён (пакет ${res.batchId || "—"}): +${res.summary.insert}, связано ${res.summary.link}, обновлено ${res.summary.update}, пропущено ${res.summary.skip}, конфликтов ${res.summary.conflict}.`,
+      });
+      showToast("Расписание обновлено");
+      await loadEvents();
+    } catch (err) {
+      setImportMsg({ kind: "err", text: err instanceof Error ? err.message : "Ошибка применения импорта" });
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const handleRollbackBatch = async (batchId: string) => {
+    if (!window.confirm(`Откатить пакет ${batchId}? Ручные правки после импорта и личные события учеников сохранятся.`)) return;
+    setImportBusy(true);
+    setImportMsg(null);
+    try {
+      const res = await rollbackAdminCalendarBatch(session.code, batchId);
+      setImportMsg({
+        kind: "ok",
+        text: `Пакет ${res.batchId} откатан: удалено ${res.removed}, восстановлено ${res.restored}, сохранено ручных правок ${res.keptManual}.`,
+      });
+      setImportPlan(null);
+      showToast("Откат выполнен");
+      await loadEvents();
+    } catch (err) {
+      setImportMsg({ kind: "err", text: err instanceof Error ? err.message : "Ошибка отката пакета" });
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const handleResolveConflict = async (eventId: string, resolution: "keep_manual" | "accept_incoming") => {
+    try {
+      await resolveAdminCalendarConflict(session.code, eventId, resolution);
+      showToast(resolution === "keep_manual" ? "Ручная правка оставлена" : "Принято значение из импорта");
+      await loadEvents();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Не удалось разрешить конфликт");
+    }
+  };
+
+  const handleCheckSheets = async () => {
+    setImportBusy(true);
+    setImportMsg(null);
+    try {
+      const res = await checkAdminSheetsSync(session.code);
+      setImportMsg({
+        kind: res.disabled ? "warn" : res.ok ? "ok" : "err",
+        text: res.message || res.error || (res.disabled ? "Сверка Google Sheets отключена на сервере." : "Проверка завершена."),
+      });
+    } catch (err) {
+      setImportMsg({ kind: "err", text: err instanceof Error ? err.message : "Ошибка проверки Google Sheets" });
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const reviewCount = useMemo(
+    () =>
+      adminEvents.filter(
+        (ev) => ev.state !== "archived" && (ev.needsAdminReview || ev.sourceStatus === "listed" || ev.sourceStatus === "tentative")
+      ).length,
+    [adminEvents]
+  );
+
   const filteredAdminEvents = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
     return adminEvents.filter((ev) => {
-      if (evFilter === "upcoming") return (ev.state === "published" || ev.state === "scheduled") && ev.localDate >= today;
+      if (evFilter === "review") {
+        return ev.state !== "archived" && Boolean(ev.needsAdminReview || ev.sourceStatus === "listed" || ev.sourceStatus === "tentative");
+      }
+      if (evFilter === "upcoming") return (ev.state === "published" || ev.state === "scheduled") && (ev.endDateInclusive || ev.localDate) >= today;
       return ev.state === evFilter;
     });
   }, [adminEvents, evFilter]);
@@ -904,78 +1035,281 @@ export function AdminControlView({
         !perms.publishCalendar ? (
           <div className="vc-notice is-warn">У вашего ключа нет права управления общим календарём.</div>
         ) : (
-          <section className="vc-card">
-            <h2 className="vc-h2">Общий календарь</h2>
-            <p className="vc-sub">
-              {evScope.allSchool ? "Вся школа" : `Классы: ${evScope.allowedGrades.join(", ")} · Треки: ${evScope.allowedTracks.join(", ")}`}
-            </p>
-            <button type="button" className="vc-btn is-action is-wide" style={{ marginTop: 14 }} data-testid="admin-add-event-btn" onClick={openNewSchoolEvent}>
-              <Plus size={18} />
-              <span>Добавить событие</span>
-            </button>
-
-            <div className="vc-filters">
-              {(
-                [
-                  { id: "upcoming", label: "Ближайшие" },
-                  { id: "draft", label: "Черновики" },
-                  { id: "scheduled", label: "Запланир." },
-                  { id: "published", label: "Опубл." },
-                  { id: "archived", label: "Архив" },
-                ] as const
-              ).map((f) => (
-                <button key={f.id} type="button" className={`vc-chip ${evFilter === f.id ? "is-sel" : ""}`} onClick={() => setEvFilter(f.id)}>
-                  {f.label}
-                </button>
-              ))}
-            </div>
-
-            {evError && <div className="vc-notice is-err">{evError}</div>}
-            {evLoading ? (
-              <p className="vc-sub">Загрузка…</p>
-            ) : filteredAdminEvents.length === 0 ? (
-              <p className="vc-sub" style={{ padding: "12px 0" }}>В этом разделе пока нет событий.</p>
-            ) : (
-              filteredAdminEvents.map((ev) => {
-                const col = EVENT_TYPE_COLORS[ev.type] || EVENT_TYPE_COLORS[0];
-                return (
-                  <div key={ev.id} className="vc-event-row" style={{ cursor: "default", alignItems: "flex-start" }}>
-                    <span className="vc-badge" style={{ background: col.bg, color: col.fg }}>
-                      <EventTypeIcon type={ev.type} />
-                    </span>
-                    <div className="vc-grow">
-                      <div className="vc-ev-title">{ev.title}</div>
-                      <div className="vc-sub">
-                        {ev.localDate} · {ev.allDay ? "Весь день" : ev.timeStr} · рев. {ev.revision} ·{" "}
-                        <span className={`vc-status-pill ${ev.state === "published" ? "is-ok" : ev.state === "cancelled" ? "is-err" : "is-warn"}`}>
-                          {ev.state}
-                        </span>
+          <div className="vc-stack">
+            {evScope.allSchool && conflicts.length > 0 && (
+              <section className="vc-card" data-testid="admin-calendar-conflicts">
+                <div className="vc-row">
+                  <div>
+                    <h2 className="vc-h2">Открытые конфликты ({conflicts.length})</h2>
+                    <p className="vc-sub">События, изменённые вручную и отличающиеся от нового импорта. Выберите, какую версию оставить.</p>
+                  </div>
+                  <span className="vc-status-pill is-warn"><AlertTriangle size={13} /> Требует решения</span>
+                </div>
+                <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
+                  {conflicts.map((cf) => (
+                    <div key={cf.eventId} className="vc-notice is-warn" style={{ margin: 0 }}>
+                      <div className="vc-ev-title">{cf.title}</div>
+                      <div className="vc-sub" style={{ marginTop: 4 }}>
+                        {Object.keys(cf.currentValues || {}).map((k) => (
+                          <div key={k}>
+                            <strong>{k}:</strong> вручную «{String(cf.currentValues[k] ?? "—")}» vs импорт «{String(cf.incomingValues?.[k] ?? "—")}»
+                          </div>
+                        ))}
                       </div>
-                      {ev.stats && (
-                        <div className="vc-sub" style={{ marginTop: 4 }}>
-                          Получателей: <strong>{ev.stats.recipients}</strong> · доставлено: <strong>{ev.stats.sent}</strong> · отметили сами: <strong>{ev.stats.marked}</strong>
-                        </div>
-                      )}
                       <div className="vc-filters" style={{ marginTop: 8, marginBottom: 0 }}>
-                        <button type="button" className="vc-btn is-soft" style={{ minHeight: 36, fontSize: 13 }} onClick={() => openEditSchoolEvent(ev)}>Изменить</button>
-                        <button type="button" className="vc-btn is-soft" style={{ minHeight: 36, fontSize: 13 }} onClick={() => setEvPreview({ event: ev, recipientCount: ev.stats?.recipients ?? 0 })}>Предпросмотр</button>
-                        <button type="button" className="vc-btn is-soft" style={{ minHeight: 36, fontSize: 13 }} onClick={() => void handleEventAction(ev, "duplicate")}><Copy size={13} /> Копия</button>
-                        {ev.state === "draft" && (
-                          <button type="button" className="vc-btn is-butter" style={{ minHeight: 36, fontSize: 13 }} onClick={() => void handleEventAction(ev, "publish")}>Опубликовать</button>
-                        )}
-                        {(ev.state === "published" || ev.state === "scheduled") && (
-                          <button type="button" className="vc-btn is-danger" style={{ minHeight: 36, fontSize: 13 }} onClick={() => void handleEventAction(ev, "cancel")}>Отменить</button>
-                        )}
-                        {ev.state !== "archived" && (
-                          <button type="button" className="vc-btn is-soft" style={{ minHeight: 36, fontSize: 13 }} onClick={() => void handleEventAction(ev, "archive")}>В архив</button>
-                        )}
+                        <button type="button" className="vc-btn is-soft" style={{ minHeight: 34, fontSize: 13 }} onClick={() => void handleResolveConflict(cf.eventId, "keep_manual")}>
+                          Оставить правку
+                        </button>
+                        <button type="button" className="vc-btn is-butter" style={{ minHeight: 34, fontSize: 13 }} onClick={() => void handleResolveConflict(cf.eventId, "accept_incoming")}>
+                          Принять из импорта
+                        </button>
                       </div>
                     </div>
-                  </div>
-                );
-              })
+                  ))}
+                </div>
+              </section>
             )}
-          </section>
+
+            {evScope.allSchool && (
+              <section className="vc-card" data-testid="admin-calendar-import-card">
+                <div className="vc-row">
+                  <div>
+                    <h2 className="vc-h2">Обновление расписания (JSON)</h2>
+                    <p className="vc-sub">
+                      {scheduleMeta
+                        ? `Сезон ${scheduleMeta.season} · актуально на ${scheduleMeta.asOf} · ${scheduleMeta.olympiads?.length ?? 0} олимпиад / ${adminEvents.length} событий`
+                        : "Импорт, dry-run, история пакетов и безопасный откат без дублей и рассылки."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="vc-btn is-soft"
+                    style={{ minHeight: 36, fontSize: 13 }}
+                    data-testid="admin-toggle-import-btn"
+                    onClick={() => setImportOpen((v) => !v)}
+                  >
+                    {importOpen ? "Скрыть" : "Открыть"}
+                  </button>
+                </div>
+
+                {importOpen && (
+                  <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+                    {scheduleMeta?.sheet && (
+                      <div className="vc-sub">
+                        Первичный источник:{" "}
+                        <a href={scheduleMeta.sheet} target="_blank" rel="noopener noreferrer">
+                          Химия, Атриум (Google Sheets)
+                        </a>
+                      </div>
+                    )}
+
+                    <div className="vc-filters" style={{ marginTop: 2, marginBottom: 0 }}>
+                      <label className="vc-btn is-soft" style={{ minHeight: 38, fontSize: 13, cursor: "pointer" }}>
+                        <Upload size={15} />
+                        <span>{uploadedPkg ? uploadedPkg.name : "Загрузить JSON сезона"}</span>
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          style={{ display: "none" }}
+                          onChange={(e) => void handleImportFile(e.target.files?.[0] || null)}
+                        />
+                      </label>
+                      {uploadedPkg && (
+                        <button type="button" className="vc-btn is-soft" style={{ minHeight: 38, fontSize: 13 }} onClick={() => { setUploadedPkg(null); setImportPlan(null); }}>
+                          Сбросить файл
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="vc-btn is-soft"
+                        style={{ minHeight: 38, fontSize: 13 }}
+                        disabled={importBusy}
+                        data-testid="admin-dryrun-import-btn"
+                        onClick={() => void handlePreviewImport()}
+                      >
+                        <RefreshCw size={14} /> {uploadedPkg ? "Проверить загруженный JSON" : "Проверить встроенный пакет (Dry-run)"}
+                      </button>
+                      <button
+                        type="button"
+                        className="vc-btn is-soft"
+                        style={{ minHeight: 38, fontSize: 13 }}
+                        disabled={importBusy}
+                        onClick={() => void handleCheckSheets()}
+                      >
+                        <FileSpreadsheet size={14} /> Проверить Google Sheets
+                      </button>
+                    </div>
+
+                    {importMsg && (
+                      <div className={`vc-notice ${importMsg.kind === "err" ? "is-err" : importMsg.kind === "warn" ? "is-warn" : ""}`} style={{ margin: 0 }}>
+                        {importMsg.text}
+                      </div>
+                    )}
+
+                    {importPlan && (
+                      <div style={{ display: "grid", gap: 8 }}>
+                        <div className="vc-import-summary">
+                          <div className="vc-import-stat"><strong>{importPlan.summary.insert}</strong><span>Добавлено</span></div>
+                          <div className="vc-import-stat"><strong>{importPlan.summary.link}</strong><span>Связано</span></div>
+                          <div className="vc-import-stat"><strong>{importPlan.summary.skip}</strong><span>Без изменений</span></div>
+                          <div className="vc-import-stat"><strong>{importPlan.summary.update}</strong><span>Обновлено</span></div>
+                          <div className="vc-import-stat"><strong>{importPlan.summary.conflict}</strong><span>Конфликтов</span></div>
+                          <div className="vc-import-stat"><strong>{importPlan.summary.awaitingReview}</strong><span>На проверке</span></div>
+                        </div>
+                        {importPlan.items.filter((it) => it.change !== "skip").length > 0 && (
+                          <div className="vc-sub" style={{ display: "grid", gap: 4 }}>
+                            {importPlan.items.filter((it) => it.change !== "skip").slice(0, 12).map((it) => (
+                              <div key={`${it.externalId}-${it.change}`}>
+                                <span className={`vc-status-pill ${it.change === "conflict" || it.change === "ambiguous" ? "is-warn" : "is-ok"}`} style={{ marginRight: 6 }}>
+                                  {it.change}
+                                </span>
+                                {it.title}
+                                {it.conflictingKeys?.length ? ` (${it.conflictingKeys.join(", ")})` : ""}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {importPlan.dryRun && (
+                          <button
+                            type="button"
+                            className="vc-btn is-action"
+                            style={{ minHeight: 40, fontSize: 14 }}
+                            disabled={importBusy}
+                            data-testid="admin-apply-import-btn"
+                            onClick={() => void handleApplyImport()}
+                          >
+                            <Check size={16} /> Применить импорт
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {importLog.length > 0 && (
+                      <div style={{ display: "grid", gap: 6, marginTop: 4 }}>
+                        <div className="vc-sub"><strong>История пакетов импорта</strong></div>
+                        {importLog.slice(0, 8).map((b) => (
+                          <div key={b.batchId} className="vc-event-row" style={{ cursor: "default", minHeight: 44 }}>
+                            <div className="vc-grow">
+                              <div className="vc-ev-title" style={{ fontSize: 13 }}>
+                                {b.batchId} · {b.season}
+                                {b.rolledBackAt && <span className="vc-status-pill" style={{ marginLeft: 8 }}>Откатан</span>}
+                              </div>
+                              <div className="vc-sub">
+                                {b.at.slice(0, 16).replace("T", " ")} · +{b.summary.insert} / ~{b.summary.update} / ≡{b.summary.link} / ={b.summary.skip}
+                                {b.summary.conflict > 0 ? ` / ⚠${b.summary.conflict}` : ""}
+                              </div>
+                            </div>
+                            {!b.rolledBackAt && (
+                              <button
+                                type="button"
+                                className="vc-btn is-soft"
+                                style={{ minHeight: 34, fontSize: 12 }}
+                                disabled={importBusy}
+                                onClick={() => void handleRollbackBatch(b.batchId)}
+                              >
+                                <RotateCcw size={13} /> Откатить пакет
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            <section className="vc-card">
+              <h2 className="vc-h2">Общий календарь</h2>
+              <p className="vc-sub">
+                {evScope.allSchool ? "Вся школа" : `Классы: ${evScope.allowedGrades.join(", ")} · Треки: ${evScope.allowedTracks.join(", ")}`}
+              </p>
+              <button type="button" className="vc-btn is-action is-wide" style={{ marginTop: 14 }} data-testid="admin-add-event-btn" onClick={openNewSchoolEvent}>
+                <Plus size={18} />
+                <span>Добавить событие</span>
+              </button>
+
+              <div className="vc-filters">
+                {(
+                  [
+                    { id: "upcoming", label: "Ближайшие" },
+                    { id: "review", label: `На проверке (${reviewCount})` },
+                    { id: "draft", label: "Черновики" },
+                    { id: "scheduled", label: "Запланир." },
+                    { id: "published", label: "Опубл." },
+                    { id: "archived", label: "Архив" },
+                  ] as const
+                ).map((f) => (
+                  <button key={f.id} type="button" className={`vc-chip ${evFilter === f.id ? "is-sel" : ""}`} data-testid={`admin-ev-filter-${f.id}`} onClick={() => setEvFilter(f.id)}>
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              {evError && <div className="vc-notice is-err">{evError}</div>}
+              {evLoading ? (
+                <p className="vc-sub">Загрузка…</p>
+              ) : filteredAdminEvents.length === 0 ? (
+                <p className="vc-sub" style={{ padding: "12px 0" }}>В этом разделе пока нет событий.</p>
+              ) : (
+                filteredAdminEvents.map((ev) => {
+                  const col = EVENT_TYPE_COLORS[ev.type] || EVENT_TYPE_COLORS[0];
+                  const dateLabel = ev.endDateInclusive && ev.endDateInclusive !== ev.localDate
+                    ? `${ev.localDate} — ${ev.endDateInclusive}`
+                    : ev.localDate;
+                  return (
+                    <div key={ev.id} className="vc-event-row" style={{ cursor: "default", alignItems: "flex-start" }}>
+                      <span className="vc-badge" style={{ background: col.bg, color: col.fg }}>
+                        <EventTypeIcon type={ev.type} />
+                      </span>
+                      <div className="vc-grow">
+                        <div className="vc-ev-title">{ev.title}</div>
+                        <div className="vc-sub">
+                          {dateLabel} · {ev.allDay ? "Весь день" : ev.timeStr} · рев. {ev.revision} ·{" "}
+                          <span className={`vc-status-pill ${ev.state === "published" ? "is-ok" : ev.state === "cancelled" ? "is-err" : "is-warn"}`}>
+                            {ev.state}
+                          </span>
+                          {ev.sourceStatus && (
+                            <span
+                              className={`vc-status-pill ${ev.sourceStatus === "verified" ? "is-ok" : ev.sourceStatus === "archive" ? "" : "is-warn"}`}
+                              style={{ marginLeft: 4 }}
+                            >
+                              {ev.sourceStatus}
+                            </span>
+                          )}
+                        </div>
+                        {(ev.sheetCell || ev.adminNote) && (
+                          <div className="vc-sub" style={{ marginTop: 4, fontStyle: "italic" }}>
+                            {ev.sheetCell && !String(ev.adminNote || "").includes("Ячейка таблицы:") ? `[${ev.sheetCell}] ` : ""}
+                            {ev.adminNote || ""}
+                          </div>
+                        )}
+                        {ev.stats && (
+                          <div className="vc-sub" style={{ marginTop: 4 }}>
+                            Получателей: <strong>{ev.stats.recipients}</strong> · доставлено: <strong>{ev.stats.sent}</strong> · отметили сами: <strong>{ev.stats.marked}</strong>
+                          </div>
+                        )}
+                        <div className="vc-filters" style={{ marginTop: 8, marginBottom: 0 }}>
+                          <button type="button" className="vc-btn is-soft" style={{ minHeight: 36, fontSize: 13 }} onClick={() => openEditSchoolEvent(ev)}>Изменить</button>
+                          <button type="button" className="vc-btn is-soft" style={{ minHeight: 36, fontSize: 13 }} onClick={() => setEvPreview({ event: ev, recipientCount: ev.stats?.recipients ?? 0 })}>Предпросмотр</button>
+                          <button type="button" className="vc-btn is-soft" style={{ minHeight: 36, fontSize: 13 }} onClick={() => void handleEventAction(ev, "duplicate")}><Copy size={13} /> Копия</button>
+                          {ev.state === "draft" && (
+                            <button type="button" className="vc-btn is-butter" style={{ minHeight: 36, fontSize: 13 }} onClick={() => void handleEventAction(ev, "publish")}>Опубликовать</button>
+                          )}
+                          {(ev.state === "published" || ev.state === "scheduled") && (
+                            <button type="button" className="vc-btn is-danger" style={{ minHeight: 36, fontSize: 13 }} onClick={() => void handleEventAction(ev, "cancel")}>Отменить</button>
+                          )}
+                          {ev.state !== "archived" && (
+                            <button type="button" className="vc-btn is-soft" style={{ minHeight: 36, fontSize: 13 }} onClick={() => void handleEventAction(ev, "archive")}>В архив</button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </section>
+          </div>
         )
       )}
 
@@ -1348,8 +1682,22 @@ export function AdminControlView({
               Получателей в выбранной аудитории: <strong>{evPreview.recipientCount}</strong>
             </div>
             <h3 className="vc-h3">{evPreview.event.title}</h3>
-            <p className="vc-sub">{EVENT_TYPE_LABELS[evPreview.event.type]} · {evPreview.event.localDate} · {evPreview.event.allDay ? "Весь день" : evPreview.event.timeStr}</p>
+            <p className="vc-sub">
+              {EVENT_TYPE_LABELS[evPreview.event.type]} ·{" "}
+              {evPreview.event.endDateInclusive && evPreview.event.endDateInclusive !== evPreview.event.localDate
+                ? `${evPreview.event.localDate} — ${evPreview.event.endDateInclusive}`
+                : evPreview.event.localDate}{" "}
+              · {evPreview.event.allDay ? "Весь день" : evPreview.event.timeStr}
+            </p>
             {evPreview.event.note && <p style={{ whiteSpace: "pre-wrap" }}>{evPreview.event.note}</p>}
+            {(evPreview.event.sourceStatus || evPreview.event.sheetCell || evPreview.event.adminNote) && (
+              <div className="vc-notice is-warn" style={{ marginTop: 10 }}>
+                <div className="vc-sub" style={{ marginTop: 0 }}><strong>Служебные заметки (не видны ученикам)</strong></div>
+                {evPreview.event.sourceStatus && <div className="vc-sub">Статус источника: {evPreview.event.sourceStatus}</div>}
+                {evPreview.event.sheetCell && <div className="vc-sub">Ячейка таблицы: {evPreview.event.sheetCell}</div>}
+                {evPreview.event.adminNote && <div className="vc-sub">{evPreview.event.adminNote}</div>}
+              </div>
+            )}
             {evPreview.event.revisions && evPreview.event.revisions.length > 0 && (
               <>
                 <h3 className="vc-h3" style={{ marginTop: 14 }}>История ревизий</h3>

@@ -88,8 +88,10 @@ export function buildClientIcs(ev: ControlCalendarEvent, alertMinutes?: number):
   ];
 
   if (ev.allDay) {
-    lines.push(`DTSTART;VALUE=DATE:${ev.localDate.replace(/-/g, "")}`);
-    lines.push(`DTEND;VALUE=DATE:${nextDateStr(ev.localDate).replace(/-/g, "")}`);
+    const startDate = ev.startDate || ev.localDate;
+    const endDate = ev.endDateInclusive || ev.localDate || startDate;
+    lines.push(`DTSTART;VALUE=DATE:${startDate.replace(/-/g, "")}`);
+    lines.push(`DTEND;VALUE=DATE:${nextDateStr(endDate).replace(/-/g, "")}`);
   } else {
     const startMs = Date.parse(ev.dueAtUtc || `${ev.localDate}T${ev.timeStr || "12:00"}:00Z`);
     const safeStart = Number.isFinite(startMs) ? startMs : Date.now();

@@ -625,17 +625,96 @@ export interface ControlAward {
   rawCount: number;
 }
 
+export interface ControlScheduleOlympiad {
+  id: string;
+  name: string;
+  levelInSheet: string;
+  grades: number[];
+  website: string;
+  source?: string;
+  row?: number;
+  watch?: string;
+  totalEvents: number;
+  upcomingEvents: number;
+  awaitingDates: boolean;
+}
+
+export interface ControlScheduleMeta {
+  season: string;
+  subject: string;
+  asOf: string;
+  sheet: string;
+  olympiads: ControlScheduleOlympiad[];
+}
+
+export interface ControlImportBatch {
+  batchId: string;
+  migrationKey: string;
+  season: string;
+  asOf: string;
+  at: string;
+  actor: string;
+  summary: {
+    total: number;
+    insert: number;
+    link: number;
+    skip: number;
+    update: number;
+    conflict: number;
+    ambiguous: number;
+    archive: number;
+    verified: number;
+    listed: number;
+    tentative: number;
+    awaitingReview: number;
+  };
+  createdCount: number;
+  linkedCount: number;
+  updatedCount: number;
+  rolledBackAt: string | null;
+}
+
+export interface ControlCalendarConflict {
+  id: string;
+  eventId: string;
+  externalId: string;
+  batchId: string;
+  title: string;
+  status: string;
+  conflictingKeys: string[];
+  currentValues: Record<string, unknown>;
+  incomingValues: Record<string, unknown>;
+  detectedAt: string;
+}
+
 export interface ControlCalendarEvent {
   id: string;
   scope: "school" | "private";
   type: number; // 0=Регистрация, 1=Сдать работу, 2=Очный тур, 3=Тренировка
   olympiad?: string;
+  olympiadId?: string;
+  olympiadLevel?: string;
+  olympiadWebsite?: string;
   stage?: string;
+  kind?: string;
+  action?: string;
   title: string;
   note?: string;
+  adminNote?: string;
+  sheetCell?: string | null;
   sourceUrl?: string;
+  sourceKind?: "pdf" | "web";
+  sourceStatus?: "archive" | "listed" | "verified" | "tentative";
+  forAdmittedOnly?: boolean;
+  needsAdminReview?: boolean;
+  grades?: number[];
+  startDate?: string;
+  endDateInclusive?: string;
+  actionDate?: string;
+  clockRole?: "start" | "deadline" | null;
   verifiedAt?: string | null;
   verifiedBy?: string;
+  asOf?: string;
   sourceTimezone: string;
   allDay: boolean;
   localDate: string;
@@ -740,6 +819,7 @@ export interface ControlCabinetPayload {
     notifications: ControlNotification[];
     unreadNotifications: number;
     timezone: string;
+    scheduleMeta?: ControlScheduleMeta | null;
   };
 }
 

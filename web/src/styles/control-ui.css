@@ -668,7 +668,6 @@ html[data-theme="dark"] .vc-card.is-showcase {
   gap: 6px;
   font-size: 19px;
   font-weight: 900;
-  text-transform: capitalize;
   color: var(--vc-ink);
   border: 0;
   background: transparent;
@@ -692,6 +691,14 @@ html[data-theme="dark"] .vc-card.is-showcase {
 .vc-month-grid .vc-day {
   background: var(--vc-soft);
   min-height: 48px;
+}
+.vc-month-grid .vc-day.is-active {
+  background: var(--vc-amber);
+  color: var(--vc-amber-ink);
+  box-shadow: 0 3px var(--vc-amber-sh);
+}
+.vc-month-grid .vc-day.is-active b {
+  color: var(--vc-amber-ink);
 }
 .vc-legend {
   display: flex;
@@ -754,7 +761,7 @@ html[data-theme="dark"] .vc-card.is-showcase {
 .vc-grow {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .vc-ev-title {
   font-weight: 800;
@@ -1334,6 +1341,34 @@ html[data-theme="dark"] .vc-chip.is-sel {
   .vc-month-grid .vc-day {
     min-height: 44px;
   }
+  .vc-event-row {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    align-items: start;
+    column-gap: 10px;
+    row-gap: 4px;
+  }
+  .vc-event-row .vc-badge {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+  }
+  .vc-event-row .vc-ev-when {
+    grid-column: 2;
+    text-align: left;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+  .vc-event-row .vc-ev-when small {
+    display: inline;
+    margin-top: 0;
+  }
+  .vc-event-row > svg:last-child {
+    display: none;
+  }
   .vc-kpi-card strong {
     font-size: 19px;
   }
@@ -1380,4 +1415,117 @@ html[data-theme="dark"] .vc-chip.is-sel {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Shared olympiad schedule helpers (badges, grouping, import card) */
+.vc-cal-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+.vc-cal-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+  background: var(--vc-soft);
+  color: var(--vc-mid);
+  border: 1px solid var(--vc-line);
+}
+.vc-cal-tag.is-verified {
+  background: var(--vc-green-soft);
+  color: var(--vc-green);
+  border-color: transparent;
+}
+.vc-cal-tag.is-listed {
+  background: var(--vc-butter);
+  color: var(--vc-gold);
+  border-color: transparent;
+}
+.vc-cal-tag.is-tentative {
+  background: #ede9ff;
+  color: #5b41ad;
+  border-color: transparent;
+}
+.vc-cal-tag.is-archive {
+  background: var(--vc-soft);
+  color: var(--vc-mid);
+}
+.vc-cal-tag.is-admitted {
+  background: var(--vc-danger-soft);
+  color: var(--vc-danger);
+  border-color: transparent;
+}
+html[data-theme="dark"] .vc-cal-tag.is-tentative {
+  background: #2b234d;
+  color: #cfc0ff;
+}
+.vc-day-group {
+  border: 1px solid var(--vc-line);
+  border-radius: 16px;
+  padding: 6px 10px;
+  margin: 8px 0;
+  background: var(--vc-soft);
+}
+.vc-day-group-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--vc-mid);
+  padding: 4px 2px 2px;
+}
+.vc-day-group .vc-event-row {
+  border-bottom-color: rgba(120, 130, 150, 0.16);
+}
+.vc-day-group .vc-event-row:last-child {
+  border-bottom: 0;
+}
+.vc-import-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.vc-import-stat {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--vc-soft);
+  border: 1px solid var(--vc-line);
+  text-align: center;
+  font-size: 12px;
+  color: var(--vc-mid);
+}
+.vc-import-stat strong {
+  display: block;
+  font-size: 18px;
+  color: var(--vc-ink);
+}
+.vc-meta-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 6px;
+}
+.vc-meta-links a {
+  color: var(--vc-gold);
+  font-weight: 800;
+  text-decoration: none;
+}
+.vc-meta-links a:hover {
+  text-decoration: underline;
+}
+.vc-grade-select {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  border: 1.5px solid var(--vc-line);
+  background: var(--vc-card);
+  color: var(--vc-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
 }

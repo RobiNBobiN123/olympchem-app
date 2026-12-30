@@ -91,18 +91,102 @@ function addDays(dateStr: string, delta: number): string {
   return toLocalDateStr(dt);
 }
 
+function shortDateRu(dateStr: string): string {
+  const m = String(dateStr || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return dateStr;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return dt.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+}
+
+function zoneShortLabel(tz: string): string {
+  if (tz === "Europe/Moscow") return "МСК";
+  if (tz === "Asia/Yekaterinburg") return "Екб";
+  if (tz === "Asia/Novosibirsk") return "Нск";
+  if (tz === "Asia/Almaty") return "Алматы";
+  if (tz === "UTC") return "UTC";
+  return tz.split("/").pop()?.replace(/_/g, " ") || tz;
+}
+
+function formatEventTimeDual(ev: ControlCalendarEvent, userTz: string): string {
+  if (ev.allDay || !ev.timeStr) return "Весь день";
+  const srcLabel = zoneShortLabel(ev.sourceTimezone);
+  const srcPart = `${ev.timeStr} ${srcLabel}`;
+  if (!ev.dueAtUtc || !userTz || userTz === ev.sourceTimezone) return srcPart;
+  try {
+    const dt = new Date(ev.dueAtUtc);
+    const localTime = new Intl.DateTimeFormat("ru-RU", {
+      timeZone: userTz,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(dt);
+    const localLabel = zoneShortLabel(userTz);
+    return localTime === ev.timeStr && localLabel === srcLabel
+      ? srcPart
+      : `${localTime} ${localLabel} (${srcPart})`;
+  } catch {
+    return srcPart;
+  }
+}
+
+function formatEventRangeRu(ev: ControlCalendarEvent): string {
+  const s = ev.startDate || ev.localDate;
+  const e = ev.endDateInclusive || ev.localDate;
+  if (s === e) return shortDateRu(s);
+  return `${shortDateRu(s)} — ${shortDateRu(e)}`;
+}
+
+function eventNextBoundary(ev: ControlCalendarEvent, todayStr: string): string {
+  const s = ev.startDate || ev.localDate;
+  const e = ev.endDateInclusive || ev.localDate;
+  if (s >= todayStr) return s;
+  if (e >= todayStr) return e;
+  return ev.actionDate || e;
+}
+
+function boundaryLabelForDay(ev: ControlCalendarEvent, dayStr: string): string {
+  const s = ev.startDate || ev.localDate;
+  const e = ev.endDateInclusive || ev.localDate;
+  if (ev.kind === "opening" && dayStr === s) return "Открытие";
+  if (s === e) return ev.action || "Событие";
+  if (dayStr === s) return "Начало";
+  if (dayStr === e) return ev.action || "Окончание";
+  return "Идёт сейчас";
+}
+
+function statusBadgeInfo(ev: ControlCalendarEvent): { label: string; cls: string } | null {
+  if (ev.scope !== "school") return null;
+  if (ev.state === "archived" || ev.sourceStatus === "archive") return { label: "Архив", cls: "is-archive" };
+  if (ev.sourceStatus === "listed") return { label: "По сводному расписанию", cls: "is-listed" };
+  if (ev.sourceStatus === "tentative") return { label: "Предварительно", cls: "is-tentative" };
+  if (ev.sourceStatus === "verified") return { label: "Проверено", cls: "is-verified" };
+  return null;
+}
+
+function eventHitsBoundary(ev: ControlCalendarEvent, dayStr: string): boolean {
+  const s = ev.startDate || ev.localDate;
+  const e = ev.endDateInclusive || ev.localDate;
+  return s === dayStr || e === dayStr || ev.localDate === dayStr;
+}
+
+function isInteriorActiveDay(ev: ControlCalendarEvent, dayStr: string): boolean {
+  const s = ev.startDate || ev.localDate;
+  const e = ev.endDateInclusive || ev.localDate;
+  return s < dayStr && dayStr < e;
+}
+
 function formatDueBadge(ev: ControlCalendarEvent, todayStr: string): { main: string; sub: string; due: boolean } {
-  const isToday = ev.localDate === todayStr;
-  const isTomorrow = ev.localDate === addDays(todayStr, 1);
+  const targetDate = eventNextBoundary(ev, todayStr);
+  const isToday = targetDate === todayStr;
+  const isTomorrow = targetDate === addDays(todayStr, 1);
   const sub = ev.scope === "school" ? (ev.olympiad || "От Valent") : "Личное";
   if (ev.state === "cancelled") return { main: "Отменено", sub, due: true };
+  if (ev.state === "archived" || ev.sourceStatus === "archive") return { main: shortDateRu(ev.endDateInclusive || ev.localDate), sub, due: false };
   if (ev.done) return { main: "Отмечено", sub, due: false };
   if (isToday) return { main: "Сегодня", sub, due: true };
   if (isTomorrow) return { main: "Завтра", sub, due: true };
-  const [y, m, d] = ev.localDate.split("-").map(Number);
-  const dt = new Date(y, m - 1, d);
   return {
-    main: dt.toLocaleDateString("ru-RU", { day: "numeric", month: "short" }),
+    main: shortDateRu(targetDate),
     sub,
     due: false,
   };
@@ -145,7 +229,9 @@ export function CabinetView({
   const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
   const [tab, setTab] = useState<"profile" | "analytics" | "collection">(initialTab);
   const [fullCal, setFullCal] = useState(false);
-  const [calFilter, setCalFilter] = useState<"all" | "school" | "private">("all");
+  const [calFilter, setCalFilter] = useState<"all" | "school" | "private" | "archive">("all");
+  const [calGradeFilter, setCalGradeFilter] = useState<string>("all");
+  const [awaitingOpen, setAwaitingOpen] = useState(false);
   const [selectedDay, setSelectedDay] = useState(todayStr);
   const [calYear, setCalYear] = useState(() => new Date().getFullYear());
   const [calMonth0, setCalMonth0] = useState(() => new Date().getMonth());
@@ -423,16 +509,49 @@ export function CabinetView({
   };
 
   const events = data?.calendar?.events ?? [];
+  const scheduleMeta = data?.calendar?.scheduleMeta ?? null;
+  const userTz = data?.timezone || "Asia/Yekaterinburg";
+  const archiveCount = useMemo(
+    () => events.filter((e) => e.state === "archived" || e.sourceStatus === "archive").length,
+    [events]
+  );
+  const awaitingOlympiads = useMemo(
+    () => (scheduleMeta?.olympiads ?? []).filter((o) => o.awaitingDates || o.watch),
+    [scheduleMeta]
+  );
   const filteredEvents = useMemo(
-    () => events.filter((e) => calFilter === "all" || e.scope === calFilter),
-    [events, calFilter]
+    () =>
+      events.filter((e) => {
+        const isArch = e.state === "archived" || e.sourceStatus === "archive";
+        if (calFilter === "archive") {
+          if (!isArch) return false;
+        } else {
+          if (isArch) return false;
+          if (calFilter !== "all" && e.scope !== calFilter) return false;
+        }
+        if (calGradeFilter !== "all" && Array.isArray(e.grades) && e.grades.length > 0) {
+          if (!e.grades.includes(Number(calGradeFilter))) return false;
+        }
+        return true;
+      }),
+    [events, calFilter, calGradeFilter]
   );
 
   const upcoming3 = useMemo(
     () =>
       events
-        .filter((e) => e.state !== "cancelled" && !e.done && e.localDate >= todayStr)
-        .slice(0, 3),
+        .filter((e) => {
+          const isArch = e.state === "archived" || e.sourceStatus === "archive";
+          const end = e.endDateInclusive || e.localDate;
+          return !isArch && e.state !== "cancelled" && !e.done && end >= todayStr;
+        })
+        .sort((a, b) => {
+          const ba = eventNextBoundary(a, todayStr);
+          const bb = eventNextBoundary(b, todayStr);
+          if (ba !== bb) return ba.localeCompare(bb);
+          return (a.actionDate || a.localDate).localeCompare(b.actionDate || b.localDate);
+        })
+        .slice(0, 4),
     [events, todayStr]
   );
 
@@ -446,7 +565,7 @@ export function CabinetView({
       const dots = Array.from(
         new Set(
           events
-            .filter((e) => e.localDate === ds && e.state !== "cancelled")
+            .filter((e) => e.state !== "cancelled" && e.state !== "archived" && eventHitsBoundary(e, ds))
             .map((e) => EVENT_TYPE_COLORS[e.type]?.dot || "#91530a")
         )
       ).slice(0, 3);
@@ -464,10 +583,11 @@ export function CabinetView({
     const p = (n: number) => String(n).padStart(2, "0");
     for (let d = 1; d <= daysInMonth; d++) {
       const ds = `${calYear}-${p(calMonth0 + 1)}-${p(d)}`;
+      // One marker per event per date on start/end boundaries (no 100-day spam)
       const dots = Array.from(
         new Set(
           filteredEvents
-            .filter((e) => e.localDate === ds)
+            .filter((e) => eventHitsBoundary(e, ds))
             .map((e) => EVENT_TYPE_COLORS[e.type]?.dot || "#91530a")
         )
       ).slice(0, 3);
@@ -491,14 +611,71 @@ export function CabinetView({
   if (fullCal && calendarEnabled) {
     const p = (n: number) => String(n).padStart(2, "0");
     const monthPrefix = `${calYear}-${p(calMonth0 + 1)}`;
-    const dayEvents = filteredEvents.filter((e) => e.localDate === selectedDay);
-    const otherMonthEvents = filteredEvents.filter(
-      (e) => e.localDate.startsWith(monthPrefix) && e.localDate !== selectedDay
+    const dayEvents = filteredEvents.filter((e) => eventHitsBoundary(e, selectedDay));
+    const interiorActiveEvents = filteredEvents.filter(
+      (e) => !eventHitsBoundary(e, selectedDay) && isInteriorActiveDay(e, selectedDay)
     );
-    const monthTitle = new Date(calYear, calMonth0, 1).toLocaleDateString("ru-RU", {
-      month: "long",
-      year: "numeric",
+    const otherMonthEvents = filteredEvents.filter((e) => {
+      if (eventHitsBoundary(e, selectedDay)) return false;
+      const s = e.startDate || e.localDate;
+      const end = e.endDateInclusive || e.localDate;
+      return s.startsWith(monthPrefix) || end.startsWith(monthPrefix);
     });
+    // Group same-day events ONLY when they belong to the same olympiadId/name (keeping different olympiads separate!)
+    const dayGroups = new Map<string, { label: string; items: ControlCalendarEvent[] }>();
+    for (const ev of dayEvents) {
+      const key = ev.scope === "school" && (ev.olympiadId || ev.olympiad)
+        ? `org:${ev.olympiadId || ev.olympiad}`
+        : `single:${ev.id}`;
+      const cur = dayGroups.get(key) || { label: ev.olympiad || ev.title, items: [] };
+      cur.items.push(ev);
+      dayGroups.set(key, cur);
+    }
+    const dayGroupList = [...dayGroups.values()];
+    const renderEventCard = (ev: ControlCalendarEvent, boundaryDay?: string) => {
+      const badge = formatDueBadge(ev, todayStr);
+      const col = EVENT_TYPE_COLORS[ev.type] || EVENT_TYPE_COLORS[0];
+      const stInfo = statusBadgeInfo(ev);
+      const bLbl = boundaryDay ? boundaryLabelForDay(ev, boundaryDay) : null;
+      return (
+        <button
+          key={ev.id}
+          type="button"
+          className="vc-event-row"
+          onClick={() => { rememberFocus(); setEventModal(ev); }}
+        >
+          <span className="vc-badge" style={{ background: col.bg, color: col.fg }}>
+            <EventTypeIcon type={ev.type} />
+          </span>
+          <span className="vc-grow">
+            <span className="vc-ev-title">{ev.title}</span>
+            <span className="vc-sub" style={{ display: "block", marginTop: 2 }}>
+              {bLbl ? `${bLbl} · ` : ""}{formatEventRangeRu(ev)} · {formatEventTimeDual(ev, userTz)}
+              {ev.needsReconfirm ? " · Срок изменился" : ""}
+            </span>
+            {(stInfo || ev.forAdmittedOnly || (ev.grades && ev.grades.length > 0)) && (
+              <span className="vc-cal-tags">
+                {stInfo && <span className={`vc-cal-tag ${stInfo.cls}`}>{stInfo.label}</span>}
+                {ev.forAdmittedOnly && <span className="vc-cal-tag is-admitted">Для допущенных участников</span>}
+                {ev.grades && ev.grades.length > 0 && (
+                  <span className="vc-cal-tag">{ev.grades.join(", ")} кл.</span>
+                )}
+              </span>
+            )}
+          </span>
+          <span className={`vc-ev-when ${badge.due ? "is-due" : ""}`}>
+            {badge.main}
+            <small>{badge.sub}</small>
+          </span>
+          <ChevronRight size={17} color="var(--vc-mid)" />
+        </button>
+      );
+    };
+    const rawMonthTitle = new Date(calYear, calMonth0, 1)
+      .toLocaleDateString("ru-RU", { month: "long", year: "numeric" })
+      .replace(/\s*г\.$/i, "")
+      .trim();
+    const monthTitle = rawMonthTitle.charAt(0).toUpperCase() + rawMonthTitle.slice(1);
 
     const shiftMonth = (delta: number) => {
       const prevDayNum = Number(selectedDay.split("-")[2] || 1);
@@ -540,6 +717,7 @@ export function CabinetView({
               { id: "all", label: "Все" },
               { id: "school", label: "От Valent" },
               { id: "private", label: "Личные" },
+              { id: "archive", label: `Архив (${archiveCount})` },
             ] as const
           ).map((f) => (
             <button
@@ -551,6 +729,18 @@ export function CabinetView({
               {f.label}
             </button>
           ))}
+          <select
+            aria-label="Фильтр по классу"
+            className="vc-grade-select"
+            value={calGradeFilter}
+            onChange={(e) => setCalGradeFilter(e.target.value)}
+          >
+            <option value="all">Все классы</option>
+            <option value="8">8 класс</option>
+            <option value="9">9 класс</option>
+            <option value="10">10 класс</option>
+            <option value="11">11 класс</option>
+          </select>
         </div>
 
         <section className="vc-card vc-month-card">
@@ -658,83 +848,106 @@ export function CabinetView({
             </button>
           </div>
 
-          {dayEvents.length === 0 ? (
-            <p className="vc-sub" style={{ padding: "12px 0" }}>Событий нет</p>
+          {dayGroupList.length === 0 ? (
+            <p className="vc-sub" style={{ padding: "12px 0" }}>На эту дату нет начал или окончаний этапов.</p>
           ) : (
-            dayEvents.map((ev) => {
-              const badge = formatDueBadge(ev, todayStr);
-              const col = EVENT_TYPE_COLORS[ev.type] || EVENT_TYPE_COLORS[0];
-              return (
-                <button
-                  key={ev.id}
-                  type="button"
-                  className="vc-event-row"
-                  onClick={() => { rememberFocus(); setEventModal(ev); }}
-                >
-                  <span className="vc-badge" style={{ background: col.bg, color: col.fg }}>
-                    <EventTypeIcon type={ev.type} />
-                  </span>
-                  <span className="vc-grow">
-                    <span className="vc-ev-title">{ev.title}</span>
-                    <span className="vc-sub" style={{ display: "block", marginTop: 2 }}>
-                      {EVENT_TYPE_LABELS[ev.type]} · {ev.allDay ? "Весь день" : ev.timeStr}
-                      {ev.needsReconfirm ? " · Срок изменился" : ""}
-                    </span>
-                  </span>
-                  <span className={`vc-ev-when ${badge.due ? "is-due" : ""}`}>
-                    {badge.main}
-                    <small>{badge.sub}</small>
-                  </span>
-                  <ChevronRight size={17} color="var(--vc-mid)" />
-                </button>
-              );
-            })
+            dayGroupList.map((grp, gi) =>
+              grp.items.length > 1 ? (
+                <div key={`g-${gi}`} className="vc-day-group">
+                  <div className="vc-day-group-title">{grp.label} · {grp.items.length} события в этот день</div>
+                  {grp.items.map((ev) => renderEventCard(ev, selectedDay))}
+                </div>
+              ) : (
+                renderEventCard(grp.items[0], selectedDay)
+              )
+            )
+          )}
+
+          {interiorActiveEvents.length > 0 && (
+            <details style={{ marginTop: 12 }}>
+              <summary className="vc-sub" style={{ cursor: "pointer", fontWeight: 800 }}>
+                Идут сейчас ({interiorActiveEvents.length})
+              </summary>
+              <div style={{ marginTop: 4 }}>
+                {interiorActiveEvents.map((ev) => renderEventCard(ev, selectedDay))}
+              </div>
+            </details>
           )}
 
           {otherMonthEvents.length > 0 && (
             <>
               <h3 className="vc-h3" style={{ marginTop: 18, marginBottom: 4 }}>Другие даты месяца</h3>
-              {otherMonthEvents.map((ev) => {
-                const badge = formatDueBadge(ev, todayStr);
-                const col = EVENT_TYPE_COLORS[ev.type] || EVENT_TYPE_COLORS[0];
-                return (
-                  <button
-                    key={ev.id}
-                    type="button"
-                    className="vc-event-row"
-                    onClick={() => { rememberFocus(); setEventModal(ev); }}
-                  >
-                    <span className="vc-badge" style={{ background: col.bg, color: col.fg }}>
-                      <EventTypeIcon type={ev.type} />
-                    </span>
-                    <span className="vc-grow">
-                      <span className="vc-ev-title">{ev.title}</span>
-                      <span className="vc-sub" style={{ display: "block", marginTop: 2 }}>
-                        {EVENT_TYPE_LABELS[ev.type]} · {ev.allDay ? "Весь день" : ev.timeStr}
-                      </span>
-                    </span>
-                    <span className={`vc-ev-when ${badge.due ? "is-due" : ""}`}>
-                      {badge.main}
-                      <small>{badge.sub}</small>
-                    </span>
-                    <ChevronRight size={17} color="var(--vc-mid)" />
-                  </button>
-                );
-              })}
+              {otherMonthEvents.map((ev) => renderEventCard(ev))}
             </>
           )}
         </section>
 
-        <span className="vc-fine">
-          Часовой пояс: {data?.timezone || "Asia/Yekaterinburg"}.{" "}
-          <button
-            type="button"
-            style={{ border: 0, background: "transparent", color: "var(--vc-gold)", fontWeight: 800, cursor: "pointer" }}
-            onClick={() => void refreshCalendarOnly()}
-          >
-            Обновить
-          </button>
-        </span>
+        {awaitingOlympiads.length > 0 && (
+          <section className="vc-card" style={{ marginTop: 16 }}>
+            <button
+              type="button"
+              className="vc-row"
+              style={{ width: "100%", border: 0, background: "transparent", padding: 0, cursor: "pointer", textAlign: "left" }}
+              onClick={() => setAwaitingOpen((v) => !v)}
+              aria-expanded={awaitingOpen}
+            >
+              <span>
+                <h2 className="vc-h2">Ждём расписание</h2>
+                <span className="vc-sub">Без дат-заглушек и напоминаний ({awaitingOlympiads.length} олимпиад)</span>
+              </span>
+              <ChevronRight size={19} style={{ transform: awaitingOpen ? "rotate(90deg)" : "none", transition: "transform 0.15s" }} />
+            </button>
+            {awaitingOpen && (
+              <div style={{ marginTop: 10 }}>
+                {awaitingOlympiads.map((o) => (
+                  <div key={o.id} className="vc-event-row" style={{ cursor: "default", alignItems: "flex-start" }}>
+                    <span className="vc-badge" style={{ background: "var(--vc-butter)", color: "var(--vc-gold)" }}>
+                      <Clock3 size={18} />
+                    </span>
+                    <div className="vc-grow">
+                      <div className="vc-ev-title">
+                        {o.name}{o.levelInSheet ? ` · уровень ${o.levelInSheet}` : ""}
+                      </div>
+                      <div className="vc-sub">
+                        {o.grades.join(", ")} кл.
+                        {o.watch ? ` · ${o.watch}` : o.upcomingEvents === 0 ? " · Следующий этап пока не объявлен." : ""}
+                      </div>
+                      {o.website && (
+                        <a href={o.website} target="_blank" rel="noopener noreferrer" className="vc-sub" style={{ color: "var(--vc-gold)", fontWeight: 800, display: "inline-flex", alignItems: "center", gap: 4, marginTop: 4 }}>
+                          Официальный сайт <ExternalLink size={12} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        <div className="vc-fine">
+          <div>
+            Часовой пояс: {userTz}.{" "}
+            <button
+              type="button"
+              style={{ border: 0, background: "transparent", color: "var(--vc-gold)", fontWeight: 800, cursor: "pointer" }}
+              onClick={() => void refreshCalendarOnly()}
+            >
+              Обновить
+            </button>
+          </div>
+          {scheduleMeta && (
+            <div className="vc-meta-links">
+              <span>Расписание {scheduleMeta.season} · срез на {shortDateRu(scheduleMeta.asOf)}</span>
+              {scheduleMeta.sheet && (
+                <a href={scheduleMeta.sheet} target="_blank" rel="noopener noreferrer">
+                  Таблица «Химия, Атриум»
+                </a>
+              )}
+              <span>Уровень из таблицы не гарантирует льготы при поступлении.</span>
+            </div>
+          )}
+        </div>
 
         {renderModals()}
       </div>
@@ -964,11 +1177,27 @@ export function CabinetView({
                 </button>
               </div>
               <h3 className="vc-h3">{eventModal.title}</h3>
-              {eventModal.olympiad && <p className="vc-sub">{eventModal.olympiad}{eventModal.stage ? ` · ${eventModal.stage}` : ""}</p>}
+              {eventModal.olympiad && (
+                <p className="vc-sub">
+                  {eventModal.olympiad}
+                  {eventModal.olympiadLevel ? ` · уровень ${eventModal.olympiadLevel} (не гарантирует льготы)` : ""}
+                  {eventModal.stage ? ` · ${eventModal.stage}` : ""}
+                </p>
+              )}
+              <div className="vc-cal-tags" style={{ marginTop: 8 }}>
+                {(() => {
+                  const st = statusBadgeInfo(eventModal);
+                  return st ? <span className={`vc-cal-tag ${st.cls}`}>{st.label}</span> : null;
+                })()}
+                {eventModal.forAdmittedOnly && <span className="vc-cal-tag is-admitted">Для допущенных участников</span>}
+                {eventModal.grades && eventModal.grades.length > 0 && (
+                  <span className="vc-cal-tag">Классы: {eventModal.grades.join(", ")}</span>
+                )}
+              </div>
               <p style={{ margin: "10px 0", fontWeight: 700 }}>
-                {new Date(eventModal.localDate + "T12:00:00").toLocaleDateString("ru-RU", { dateStyle: "long" })}
+                {formatEventRangeRu(eventModal)}
                 {" · "}
-                {eventModal.allDay ? "Весь день" : `${eventModal.timeStr} (${eventModal.sourceTimezone})`}
+                {formatEventTimeDual(eventModal, userTz)}
               </p>
               {eventModal.state === "cancelled" && (
                 <div className="vc-notice is-err">Событие отменено организатором / командой.</div>
@@ -988,12 +1217,26 @@ export function CabinetView({
                   style={{ textDecoration: "none", marginTop: 10 }}
                 >
                   <ExternalLink size={16} />
+                  <span>{eventModal.sourceKind === "pdf" ? "Расписание (PDF)" : "Страница этапа / источник"}</span>
+                </a>
+              )}
+              {eventModal.olympiadWebsite && eventModal.olympiadWebsite !== eventModal.sourceUrl && (
+                <a
+                  href={eventModal.olympiadWebsite}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="vc-btn is-soft is-wide"
+                  style={{ textDecoration: "none", marginTop: 8 }}
+                >
+                  <ExternalLink size={16} />
                   <span>Официальный сайт организатора</span>
                 </a>
               )}
-              {eventModal.verifiedAt && (
+              {(eventModal.verifiedAt || eventModal.asOf) && (
                 <p className="vc-sub" style={{ marginTop: 8 }}>
-                  Проверено: {new Date(eventModal.verifiedAt).toLocaleDateString("ru-RU")}
+                  {eventModal.verifiedAt
+                    ? `Сверено: ${new Date(eventModal.verifiedAt).toLocaleDateString("ru-RU")}`
+                    : `Срез расписания: ${eventModal.asOf}`}
                 </p>
               )}
               <div className="vc-modal-actions">
@@ -1322,7 +1565,7 @@ export function CabinetView({
                         <span className="vc-grow">
                           <span className="vc-ev-title">{ev.title}</span>
                           <span className="vc-sub" style={{ display: "block", marginTop: 2 }}>
-                            {EVENT_TYPE_LABELS[ev.type]} · {ev.allDay ? "Весь день" : ev.timeStr}
+                            {EVENT_TYPE_LABELS[ev.type]} · {formatEventRangeRu(ev)} · {formatEventTimeDual(ev, userTz)}
                           </span>
                         </span>
                         <span className={`vc-ev-when ${badge.due ? "is-due" : ""}`}>

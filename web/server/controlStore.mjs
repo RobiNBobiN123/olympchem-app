@@ -1,6 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  applyCalendarImport as runApplyCalendarImport,
+  CALENDAR_NAMESPACE,
+  getTodayDateStr,
+  planCalendarImport as runPlanCalendarImport,
+  rollbackCalendarBatch as runRollbackCalendarBatch,
+} from "./calendarImport.mjs";
 import { sanitizeHttpsUrl } from "./ics.mjs";
 
 export const DEFAULT_SCHOOL_ID = "valent_default";
@@ -488,11 +495,17 @@ export function createControlStore(dataStoreDir) {
     privateEvents: [],
     marks: {}, // userCode -> { [eventId]: { revision, significantRevision, markedAt, needsReconfirm, alertMinutes, muted } }
     deliveries: [], // { id, eventId, significantRevision, recipientCode, channel, offsetMinutes, status, createdAt, sentAt, readAt, error, title, type, localDate, timeStr, dueAtUtc, state }
+    importLog: [],
+    scheduleMeta: null,
+    conflicts: [],
   });
   if (!Array.isArray(calendarData.schoolEvents)) calendarData.schoolEvents = [];
   if (!Array.isArray(calendarData.privateEvents)) calendarData.privateEvents = [];
   if (!calendarData.marks) calendarData.marks = {};
   if (!Array.isArray(calendarData.deliveries)) calendarData.deliveries = [];
+  if (!Array.isArray(calendarData.importLog)) calendarData.importLog = [];
+  if (!Array.isArray(calendarData.conflicts)) calendarData.conflicts = [];
+  if (calendarData.scheduleMeta === undefined) calendarData.scheduleMeta = null;
 
   let ticketsData = readJsonSafe(TICKETS_FILE, { tickets: {} });
   if (!ticketsData.tickets) ticketsData.tickets = {};
@@ -1279,10 +1292,12 @@ export function createControlStore(dataStoreDir) {
     for (const ev of calendarData.schoolEvents) {
       if (ev.schoolId !== schoolId) continue;
       const mark = userMarks[ev.id] || null;
+      const isImportedArchive =
+        ev.state === "archived" && ev.externalNamespace === CALENDAR_NAMESPACE;
       const isCancelledForPreviouslyAffected =
         ev.state === "cancelled" &&
         (mark || calendarData.deliveries.some((d) => d.eventId === ev.id && d.recipientCode === userRecord.code));
-      if (!isCancelledForPreviouslyAffected) {
+      if (!isCancelledForPreviouslyAffected && !isImportedArchive) {
         if (ev.state !== "published" || !(Date.parse(ev.publishAt || ev.createdAt || "") <= nowMs)) continue;
         if (ev.audience?.all !== true) {
           const grades = Array.isArray(ev.audience?.grades) ? ev.audience.grades.map(String) : [];
@@ -1294,21 +1309,38 @@ export function createControlStore(dataStoreDir) {
           if (!gOk || !tOk) continue;
         }
       }
+      // Strict student-safe field whitelist (never leak adminNote, sheetCell, or internal conflict data)
+      const safeStudentNote =
+        ev.studentNote !== undefined ? String(ev.studentNote || "") : String(ev.note || "");
       schoolOut.push({
         id: ev.id,
         scope: "school",
         type: ev.type,
         olympiad: ev.olympiad || "",
+        ...(ev.olympiadId ? { olympiadId: ev.olympiadId } : {}),
+        ...(ev.olympiadLevel ? { olympiadLevel: ev.olympiadLevel } : {}),
+        ...(ev.olympiadWebsite ? { olympiadWebsite: ev.olympiadWebsite } : {}),
         stage: ev.stage || "",
+        ...(ev.kind ? { kind: ev.kind } : {}),
+        ...(ev.action ? { action: ev.action } : {}),
         title: ev.title,
-        note: ev.note || "",
+        note: safeStudentNote,
         sourceUrl: ev.sourceUrl || "",
+        ...(ev.sourceKind ? { sourceKind: ev.sourceKind } : {}),
+        ...(ev.sourceStatus ? { sourceStatus: ev.sourceStatus } : {}),
+        ...(ev.forAdmittedOnly ? { forAdmittedOnly: true } : {}),
+        ...(Array.isArray(ev.grades) ? { grades: [...ev.grades] } : {}),
+        ...(ev.startDate ? { startDate: ev.startDate } : {}),
+        ...(ev.endDateInclusive ? { endDateInclusive: ev.endDateInclusive } : {}),
+        ...(ev.actionDate ? { actionDate: ev.actionDate } : {}),
+        ...(ev.clockRole ? { clockRole: ev.clockRole } : {}),
         verifiedAt: ev.verifiedAt || null,
         verifiedBy: ev.verifiedBy || "",
+        ...(ev.asOf ? { asOf: ev.asOf } : {}),
         sourceTimezone: ev.sourceTimezone || DEFAULT_TIMEZONE,
         allDay: Boolean(ev.allDay),
         localDate: ev.localDate,
-        timeStr: ev.timeStr || "00:00",
+        timeStr: ev.allDay ? "" : (ev.timeStr || "00:00"),
         dueAtUtc: ev.dueAtUtc,
         durationMinutes: ev.durationMinutes || 60,
         state: ev.state,
@@ -1355,13 +1387,36 @@ export function createControlStore(dataStoreDir) {
       .slice(0, 30);
     const unreadNotifications = notifications.filter((n) => !n.readAt).length;
 
+    const safeScheduleMeta = calendarData.scheduleMeta
+      ? {
+          season: calendarData.scheduleMeta.season,
+          subject: calendarData.scheduleMeta.subject,
+          asOf: calendarData.scheduleMeta.asOf,
+          sheet: calendarData.scheduleMeta.sheet,
+          olympiads: Array.isArray(calendarData.scheduleMeta.olympiads)
+            ? calendarData.scheduleMeta.olympiads.map((o) => ({
+                id: o.id,
+                name: o.name,
+                levelInSheet: o.levelInSheet,
+                grades: o.grades,
+                website: o.website,
+                watch: o.id === "bibn" ? o.watch : "",
+                totalEvents: o.totalEvents,
+                upcomingEvents: o.upcomingEvents,
+                awaitingDates: Boolean(o.awaitingDates),
+              }))
+            : [],
+        }
+      : null;
+
     return {
       events: [...schoolOut, ...privateOut].sort((a, b) =>
-        (a.dueAtUtc || a.localDate).localeCompare(b.dueAtUtc || b.localDate)
+        (a.actionDate || a.dueAtUtc || a.localDate).localeCompare(b.actionDate || b.dueAtUtc || b.localDate)
       ),
       notifications,
       unreadNotifications,
       timezone: profile.timezone || DEFAULT_TIMEZONE,
+      scheduleMeta: safeScheduleMeta,
     };
   }
 
@@ -1389,6 +1444,10 @@ export function createControlStore(dataStoreDir) {
         }
       }
       if (ev.state === "published" && deliveryEnabled) {
+        // Batch-imported events, unverified ("listed" / "tentative") and archived entries never trigger automatic bulk alerts
+        if (ev.suppressBatchNotify === true) continue;
+        if (ev.notifyEligible === false) continue;
+        if (ev.sourceStatus && ev.sourceStatus !== "verified") continue;
         const dueMs = ev.dueAtUtc ? Date.parse(ev.dueAtUtc) : NaN;
         if (Number.isFinite(dueMs) && dueMs < nowMs) continue; // Do not send after deadline
         const recipients = resolveAudienceRecipients(ev, keysList);
@@ -1513,7 +1572,14 @@ export function createControlStore(dataStoreDir) {
       };
     }
 
-    const next = { ...ev, revisions: [...(ev.revisions || [])] };
+    const next = {
+      ...ev,
+      revisions: [...(ev.revisions || [])],
+      manualEditedFields: Array.isArray(ev.manualEditedFields) ? [...ev.manualEditedFields] : [],
+    };
+    const markManual = (k) => {
+      if (!next.manualEditedFields.includes(k)) next.manualEditedFields.push(k);
+    };
     const isSignificant =
       Boolean(payload.significantChange) ||
       (payload.localDate !== undefined && payload.localDate !== ev.localDate) ||
@@ -1521,23 +1587,65 @@ export function createControlStore(dataStoreDir) {
       (payload.allDay !== undefined && Boolean(payload.allDay) !== Boolean(ev.allDay)) ||
       (payload.sourceTimezone !== undefined && payload.sourceTimezone !== ev.sourceTimezone);
 
-    if (typeof payload.title === "string" && payload.title.trim()) next.title = payload.title.trim().slice(0, 120);
-    if (typeof payload.olympiad === "string") next.olympiad = payload.olympiad.trim().slice(0, 80);
-    if (typeof payload.stage === "string") next.stage = payload.stage.trim().slice(0, 80);
-    if (typeof payload.note === "string") next.note = payload.note.trim().slice(0, 1200);
-    if (payload.type !== undefined && VALID_EVENT_TYPES.has(Number(payload.type))) next.type = Number(payload.type);
+    if (typeof payload.title === "string" && payload.title.trim()) {
+      if (payload.title.trim() !== ev.title) markManual("title");
+      next.title = payload.title.trim().slice(0, 120);
+    }
+    if (typeof payload.olympiad === "string") {
+      if (payload.olympiad.trim() !== (ev.olympiad || "")) markManual("olympiad");
+      next.olympiad = payload.olympiad.trim().slice(0, 80);
+    }
+    if (typeof payload.stage === "string") {
+      if (payload.stage.trim() !== (ev.stage || "")) markManual("stage");
+      next.stage = payload.stage.trim().slice(0, 80);
+    }
+    if (typeof payload.note === "string") {
+      const cleaned = payload.note.trim().slice(0, 1200);
+      if (cleaned !== (ev.note || "")) {
+        markManual("note");
+        next.studentNote = cleaned;
+      }
+      next.note = cleaned;
+    }
+    if (payload.type !== undefined && VALID_EVENT_TYPES.has(Number(payload.type))) {
+      if (Number(payload.type) !== Number(ev.type)) markManual("type");
+      next.type = Number(payload.type);
+    }
     if (typeof payload.sourceUrl === "string") {
-      if (!payload.sourceUrl.trim()) next.sourceUrl = "";
-      else {
+      if (!payload.sourceUrl.trim()) {
+        if (ev.sourceUrl) markManual("sourceUrl");
+        next.sourceUrl = "";
+      } else {
         const clean = sanitizeHttpsUrl(payload.sourceUrl);
         if (!clean) return { ok: false, status: 400, error: "Ссылка должна начинаться с https://" };
+        if (clean !== (ev.sourceUrl || "")) markManual("sourceUrl");
         next.sourceUrl = clean;
       }
     }
-    if (payload.allDay !== undefined) next.allDay = Boolean(payload.allDay);
-    if (payload.localDate !== undefined) next.localDate = String(payload.localDate).trim();
-    if (payload.timeStr !== undefined) next.timeStr = next.allDay ? "00:00" : String(payload.timeStr).trim();
+    if (payload.allDay !== undefined) {
+      if (Boolean(payload.allDay) !== Boolean(ev.allDay)) markManual("allDay");
+      next.allDay = Boolean(payload.allDay);
+    }
+    if (payload.localDate !== undefined) {
+      const nextDate = String(payload.localDate).trim();
+      if (nextDate !== ev.localDate) {
+        markManual("localDate");
+        markManual("startDate");
+        markManual("endDateInclusive");
+        markManual("actionDate");
+        next.startDate = nextDate;
+        next.endDateInclusive = nextDate;
+        next.actionDate = nextDate;
+      }
+      next.localDate = nextDate;
+    }
+    if (payload.timeStr !== undefined) {
+      const nextTime = next.allDay ? "" : String(payload.timeStr).trim();
+      if (nextTime !== (ev.timeStr || "")) markManual("timeStr");
+      next.timeStr = nextTime;
+    }
     if (payload.sourceTimezone !== undefined && isValidTimezone(payload.sourceTimezone)) {
+      if (payload.sourceTimezone.trim() !== ev.sourceTimezone) markManual("sourceTimezone");
       next.sourceTimezone = payload.sourceTimezone.trim();
     }
     if (payload.verified === true) {
@@ -1846,7 +1954,7 @@ export function createControlStore(dataStoreDir) {
     const schoolId = userRecord.schoolId || DEFAULT_SCHOOL_ID;
     const ev = calendarData.schoolEvents.find((e) => e.id === eventId && e.schoolId === schoolId);
     if (!ev) return { ok: false, status: 404, error: "Событие не найдено" };
-    if (ev.state !== "published" && ev.state !== "cancelled") {
+    if (ev.state !== "published" && ev.state !== "cancelled" && !(ev.state === "archived" && ev.externalNamespace === CALENDAR_NAMESPACE)) {
       return { ok: false, status: 403, error: "Событие недоступно" };
     }
     if (!calendarData.marks[userRecord.code]) calendarData.marks[userRecord.code] = {};
@@ -2096,6 +2204,150 @@ export function createControlStore(dataStoreDir) {
     };
   }
 
+  const importHelpers = { startOfLocalDayUtc, localDateTimeToUtcMs };
+
+  function previewCalendarImport(pkg, opts = {}) {
+    return runPlanCalendarImport(calendarData, pkg, {
+      schoolId: opts.schoolId || DEFAULT_SCHOOL_ID,
+      todayStr: opts.todayStr || getTodayDateStr("Europe/Moscow"),
+      helpers: importHelpers,
+    });
+  }
+
+  function applyCalendarImport(pkg, opts = {}) {
+    const res = runApplyCalendarImport(calendarData, pkg, {
+      schoolId: opts.schoolId || DEFAULT_SCHOOL_ID,
+      todayStr: opts.todayStr || getTodayDateStr("Europe/Moscow"),
+      actor: opts.actor,
+      dryRun: Boolean(opts.dryRun),
+      migrationKey: opts.migrationKey,
+      dataStoreDir,
+      helpers: importHelpers,
+    });
+    if (res.ok && !opts.dryRun) {
+      dirty.calendar = true;
+      flushSync();
+      appendAudit({
+        actorCode: opts.actor?.code || "system",
+        actorRole: opts.actor?.role || "system",
+        action: "calendar.import_apply",
+        target: res.batchId,
+        meta: res.summary,
+      });
+    }
+    return res;
+  }
+
+  function rollbackCalendarBatch(batchId, actorLabel = "admin") {
+    const res = runRollbackCalendarBatch(calendarData, batchId, actorLabel);
+    if (res.ok) {
+      dirty.calendar = true;
+      flushSync();
+      appendAudit({
+        actorCode: actorLabel,
+        actorRole: "admin",
+        action: "calendar.import_rollback",
+        target: batchId,
+        meta: { removed: res.removed, restored: res.restored, keptManual: res.keptManual },
+      });
+    }
+    return res;
+  }
+
+  function resolveCalendarConflict(actor, eventId, resolution) {
+    const scope = getRecordAdminScope(actor);
+    const conflict = (calendarData.conflicts || []).find((c) => c.eventId === eventId && c.status === "open");
+    if (!conflict) return { ok: false, status: 404, error: "Открытый конфликт не найден" };
+    const idx = calendarData.schoolEvents.findIndex((e) => e.id === eventId && e.schoolId === scope.schoolId);
+    if (idx === -1) return { ok: false, status: 404, error: "Событие не найдено" };
+    const ev = calendarData.schoolEvents[idx];
+    const nowIso = new Date().toISOString();
+    if (resolution === "accept_incoming" && conflict.incomingFull) {
+      const inc = conflict.incomingFull;
+      Object.assign(ev, {
+        ...inc,
+        id: ev.id,
+        scope: "school",
+        schoolId: ev.schoolId,
+        manualEditedFields: [],
+        suppressBatchNotify: true,
+        revision: (ev.revision || 1) + 1,
+        significantRevision: (ev.significantRevision || 1) + 1,
+        updatedAt: nowIso,
+        revisions: [
+          ...(ev.revisions || []),
+          { revision: (ev.revision || 1) + 1, at: nowIso, actor: actor.label || actor.code, action: "conflict_accepted", summary: "Принято значение из импорта" },
+        ],
+      });
+    } else {
+      // Keep manual edit, update snapshot so same version does not re-flag
+      if (conflict.incomingFull?.importedSnapshot) {
+        ev.importedSnapshot = conflict.incomingFull.importedSnapshot;
+      }
+      ev.updatedAt = nowIso;
+    }
+    conflict.status = resolution === "accept_incoming" ? "accepted" : "kept_manual";
+    conflict.resolvedAt = nowIso;
+    conflict.resolvedBy = actor.label || actor.code;
+    dirty.calendar = true;
+    flushSync();
+    appendAudit({
+      actorCode: actor.code,
+      actorRole: actor.role,
+      action: `calendar.conflict_${conflict.status}`,
+      target: eventId,
+    });
+    return { ok: true, conflict, event: ev };
+  }
+
+  function ensureSeededCalendarMigration(sourceFilePath) {
+    try {
+      if (!sourceFilePath || !fs.existsSync(sourceFilePath)) {
+        return { ok: false, skipped: true, reason: "source_missing" };
+      }
+      const pkg = JSON.parse(fs.readFileSync(sourceFilePath, "utf8"));
+      const migrationKey = `${CALENDAR_NAMESPACE}:${pkg.season}:${pkg.asOf}`;
+      const alreadyDone = (calendarData.importLog || []).some(
+        (b) => b.migrationKey === migrationKey && !b.rolledBackAt
+      );
+      if (alreadyDone) {
+        return { ok: true, skipped: true, reason: "already_migrated", migrationKey };
+      }
+      return applyCalendarImport(pkg, {
+        actor: { code: "system:seed", role: "system", label: "Автоимпорт календаря Valent" },
+        migrationKey,
+        dryRun: false,
+      });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "seed_error" };
+    }
+  }
+
+  function getAdminCalendarMeta() {
+    return {
+      scheduleMeta: calendarData.scheduleMeta || null,
+      importLog: (calendarData.importLog || [])
+        .slice(-20)
+        .reverse()
+        .map((b) => ({
+          batchId: b.batchId,
+          migrationKey: b.migrationKey,
+          season: b.season,
+          asOf: b.asOf,
+          at: b.at,
+          actor: b.actor,
+          summary: b.summary,
+          createdCount: (b.createdIds || []).length,
+          linkedCount: (b.linkedPatches || []).length,
+          updatedCount: (b.updatedPatches || []).length,
+          rolledBackAt: b.rolledBackAt || null,
+        })),
+      conflicts: (calendarData.conflicts || [])
+        .filter((c) => c.status === "open")
+        .map(({ incomingFull, ...rest }) => rest),
+    };
+  }
+
   return {
     flushSync,
     recordTelemetry,
@@ -2119,6 +2371,12 @@ export function createControlStore(dataStoreDir) {
     changeSchoolEventState,
     duplicateSchoolEvent,
     getAdminCalendarEvents,
+    previewCalendarImport,
+    applyCalendarImport,
+    rollbackCalendarBatch,
+    resolveCalendarConflict,
+    ensureSeededCalendarMigration,
+    getAdminCalendarMeta,
     createPrivateEvent,
     updatePrivateEvent,
     deletePrivateEvent,
